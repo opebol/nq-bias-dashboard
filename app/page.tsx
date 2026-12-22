@@ -113,14 +113,18 @@ function fmtPct(v: number | null) {
 
 export default function HomePage() {
   const todayKey = getTodayPL();
-  const [data, setData] = useState<BiasData | null>(null);
-  const [calendarMap, setCalendarMap] = useState<Record<string, CalendarSummary>>({});
+  const [data, setData] = useState<BiasData null |>(null);
+  const [calendarMap, setCalendarMap] = useState<
+    Record<string, CalendarSummary>
+  >({});
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
 
   const initialParts = todayKey.split("-").map(Number);
   const [viewYear, setViewYear] = useState<number>(initialParts[0] || 2026);
-  const [viewMonth, setViewMonth] = useState<number>((initialParts[1] || 12) - 1);
+  const [viewMonth, setViewMonth] = useState<number>(
+    (initialParts[1] || 12) - 1
+  );
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -170,7 +174,9 @@ export default function HomePage() {
   const daysGrid = useMemo(() => {
     const firstDay = new Date(Date.UTC(viewYear, viewMonth, 1));
     const startOffset = (firstDay.getUTCDay() + 6) % 7;
-    const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
+    const daysInMonth = new Date(
+      Date.UTC(viewYear, viewMonth + 1, 0)
+    ).getUTCDate();
 
     const cells: { key: string | null; day: number | null }[] = [];
     for (let i = 0; i < startOffset; i++) {
@@ -197,9 +203,11 @@ export default function HomePage() {
       : "bg-amber-500/15 text-amber-300 border-amber-500/40";
 
   const trendBadgeStyle =
-    data?.trend?.regime === "STRONG UPTREND" || data?.trend?.regime === "UPTREND"
+    data?.trend?.regime === "STRONG UPTREND" ||
+    data?.trend?.regime === "UPTREND"
       ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-      : data?.trend?.regime === "STRONG DOWNTREND" || data?.trend?.regime === "DOWNTREND"
+      : data?.trend?.regime === "STRONG DOWNTREND" ||
+        data?.trend?.regime === "DOWNTREND"
       ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
       : "border-amber-500/40 bg-amber-500/15 text-amber-200";
 
@@ -309,7 +317,12 @@ export default function HomePage() {
           <div className="mt-2 grid grid-cols-7 gap-2">
             {daysGrid.map((cell, idx) => {
               if (!cell.key || !cell.day) {
-                return <div key={"empty-" + idx} className="h-24 rounded-xl bg-transparent" />;
+                return (
+                  <div
+                    key={"empty-" + idx}
+                    className="h-24 rounded-xl bg-transparent"
+                  />
+                );
               }
 
               const isFuture = cell.key > todayKey;
@@ -342,7 +355,9 @@ export default function HomePage() {
                   }
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-white">{cell.day}</span>
+                    <span className="text-sm font-bold text-white">
+                      {cell.day}
+                    </span>
                     {cell.key === todayKey && (
                       <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
                         DZIŚ
@@ -353,11 +368,18 @@ export default function HomePage() {
                   {summary ? (
                     <div className="space-y-0.5 text-[11px] leading-tight">
                       <div className="flex justify-between font-semibold">
-                        <span className="text-emerald-400">B {summary.bullishPercent}%</span>
-                        <span className="text-rose-400">S {summary.bearishPercent}%</span>
+                        <span className="text-emerald-400">
+                          B {summary.bullishPercent}%
+                        </span>
+                        <span className="text-rose-400">
+                          S {summary.bearishPercent}%
+                        </span>
                       </div>
                       <div className="text-slate-300">
-                        Pewność: <strong className="text-white">{summary.confidencePercent}%</strong>
+                        Pewność:{" "}
+                        <strong className="text-white">
+                          {summary.confidencePercent}%
+                        </strong>
                       </div>
                     </div>
                   ) : (
@@ -465,15 +487,25 @@ export default function HomePage() {
                   </span>
                   <span className="text-sm text-slate-300">
                     Pewność sygnału:{" "}
-                    <strong className="text-white">{data.confidencePercent}%</strong>
+                    <strong className="text-white">
+                      {data.confidencePercent}%
+                    </strong>
                   </span>
                   {data.source && (
                     <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
                       {data.source === "live_pre_ny_0900"
-                        ? `ZAPIS 09:00 NY${data.preNyTimePL ? " (" + data.preNyTimePL + " PL)" : ""}`
+                        ? `ZAPIS 09:00 NY${
+                            data.preNyTimePL
+                              ? " (" + data.preNyTimePL + " PL)"
+                              : ""
+                          }`
                         : data.source === "manual_override"
                         ? "PRZELICZENIE RĘCZNE"
-                        : `SYMULACJA 09:00 NY${data.preNyTimePL ? " (" + data.preNyTimePL + " PL)" : ""}`}
+                        : `SYMULACJA 09:00 NY${
+                            data.preNyTimePL
+                              ? " (" + data.preNyTimePL + " PL)"
+                              : ""
+                          }`}
                     </span>
                   )}
                 </div>
@@ -481,8 +513,7 @@ export default function HomePage() {
 
               <div className="text-right text-xs text-slate-400">
                 <div>
-                  Zapisano:{" "}
-                  {new Date(data.updatedAt).toLocaleString("pl-PL")}
+                  Zapisano: {new Date(data.updatedAt).toLocaleString("pl-PL")}
                 </div>
                 <div className="mt-1">
                   Przeanalizowane newsy: {data.headlinesCount}
@@ -512,7 +543,7 @@ export default function HomePage() {
             </div>
           </section>
 
-          {data.trend && (
+          {data.trend ? (
             <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
@@ -530,41 +561,78 @@ export default function HomePage() {
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="text-xs text-slate-400">Średnie (EMA20 / SMA50 / 200)</div>
+                  <div className="text-xs text-slate-400">
+                    Średnie (EMA20 / SMA50 / 200)
+                  </div>
                   <div className="mt-1.5 space-y-0.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-400">EMA 20:</span>
-                      <span className={data.trend.aboveEma20 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
-                        {data.trend.ema20 ?? "—"} {data.trend.aboveEma20 ? "↑" : "↓"}
+                      <span
+                        className={
+                          data.trend.aboveEma20
+                            ? "font-medium text-emerald-400"
+                            : "font-medium text-rose-400"
+                        }
+                      >
+                        {data.trend.ema20 ?? "—"}{" "}
+                        {data.trend.aboveEma20 ? "↑" : "↓"}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">SMA 50:</span>
-                      <span className={data.trend.aboveSma50 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
-                        {data.trend.sma50 ?? "—"} {data.trend.aboveSma50 ? "↑" : "↓"}
+                      <span
+                        className={
+                          data.trend.aboveSma50
+                            ? "font-medium text-emerald-400"
+                            : "font-medium text-rose-400"
+                        }
+                      >
+                        {data.trend.sma50 ?? "—"}{" "}
+                        {data.trend.aboveSma50 ? "↑" : "↓"}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">SMA 200:</span>
-                      <span className={data.trend.aboveSma200 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
-                        {data.trend.sma200 ?? "—"} {data.trend.aboveSma200 ? "↑" : "↓"}
+                      <span
+                        className={
+                          data.trend.aboveSma200
+                            ? "font-medium text-emerald-400"
+                            : "font-medium text-rose-400"
+                        }
+                      >
+                        {data.trend.sma200 ?? "—"}{" "}
+                        {data.trend.aboveSma200 ? "↑" : "↓"}
                       </span>
                     </div>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="text-xs text-slate-400">Momentum & RSI (14)</div>
+                  <div className="text-xs text-slate-400">
+                    Momentum & RSI (14)
+                  </div>
                   <div className="mt-1.5 space-y-0.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-400">5D:</span>
-                      <span className={(data.trend.change5d ?? 0) >= 0 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                      <span
+                        className={
+                          (data.trend.change5d ?? 0) >= 0
+                            ? "font-medium text-emerald-400"
+                            : "font-medium text-rose-400"
+                        }
+                      >
                         {fmtPct(data.trend.change5d)}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">20D:</span>
-                      <span className={(data.trend.change20d ?? 0) >= 0 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                      <span
+                        className={
+                          (data.trend.change20d ?? 0) >= 0
+                            ? "font-medium text-emerald-400"
+                            : "font-medium text-rose-400"
+                        }
+                      >
                         {fmtPct(data.trend.change20d)}
                       </span>
                     </div>
@@ -587,19 +655,25 @@ export default function HomePage() {
                 </div>
 
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="text-xs text-slate-400">Poprzedni dzień (PDH/PDL)</div>
+                  <div className="text-xs text-slate-400">
+                    Poprzedni dzień (PDH/PDL)
+                  </div>
                   <div className="mt-1.5 space-y-0.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-400">PDH:</span>
-                      <span className="text-slate-200 font-medium">{data.trend.pdh ?? "—"}</span>
+                      <span className="font-medium text-slate-200">
+                        {data.trend.pdh ?? "—"}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">PDL:</span>
-                      <span className="text-slate-200 font-medium">{data.trend.pdl ?? "—"}</span>
+                      <span className="font-medium text-slate-200">
+                        {data.trend.pdl ?? "—"}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Pozycja:</span>
-                      <span className="text-blue-300 font-medium">
+                      <span className="font-medium text-blue-300">
                         {data.trend.vsPrevDay === "ABOVE_PDH"
                           ? "Nad PDH"
                           : data.trend.vsPrevDay === "BELOW_PDL"
@@ -613,25 +687,29 @@ export default function HomePage() {
                 </div>
 
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="text-xs text-slate-400">Siła NQ vs ES (5D)</div>
+                  <div className="text-xs text-slate-400">
+                    Siła NQ vs ES (5D)
+                  </div>
                   <div className="mt-1.5 space-y-0.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-400">ES 5D:</span>
-                      <span className="text-slate-200 font-medium">{fmtPct(data.trend.esChange5d)}</span>
+                      <span className="font-medium text-slate-200">
+                        {fmtPct(data.trend.esChange5d)}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Spread:</span>
                       <span
                         className={
                           (data.trend.nqVsEs5d ?? 0) >= 0
-                            ? "text-emerald-400 font-semibold"
-                            : "text-rose-400 font-semibold"
+                            ? "font-semibold text-emerald-400"
+                            : "font-semibold text-rose-400"
                         }
                       >
                         {fmtPct(data.trend.nqVsEs5d)}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400 pt-0.5">
+                    <div className="pt-0.5 text-[11px] text-slate-400">
                       {(data.trend.nqVsEs5d ?? 0) > 0
                         ? "NQ prowadzi rynek"
                         : (data.trend.nqVsEs5d ?? 0) < 0
@@ -641,6 +719,10 @@ export default function HomePage() {
                   </div>
                 </div>
               </div>
+            </section>
+          ) : (
+            <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-amber-200">
+              Brak danych struktury D1 (Yahoo Finance nie zwróciło historii świec dla NQ=F / ES=F).
             </section>
           )}
 
