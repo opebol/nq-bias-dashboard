@@ -30,14 +30,84 @@ const RSS_FEEDS = [
 
 const MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
 
+const NY_TZ = "America/New_York";
+const WARSAW_TZ = "Europe/Warsaw";
+
+function isValidDateKey(value: string | null): value is string {
+  return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
 function getTodayKey() {
   return new Date().toLocaleDateString("sv-SE", {
-    timeZone: "Europe/Warsaw",
+    timeZone: WARSAW_TZ,
   });
+}
+
+function getHourInZone(date: Date, timeZone: string): number {
+  const hourStr = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    hour12: false,
+  }).format(date);
+  return Number(hourStr);
+}
+
+function getOffsetHoursForZone(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const asUtc = Date.UTC(
+    Number(map.year),
+    Number(map.month) - 1,
+    Number(map.day),
+    Number(map.hour === "24" ? "0" : map.hour),
+    Number(map.minute),
+    Number(map.second)
+  );
+  return (asUtc - date.getTime()) / (60 * 60 * 1000);
+}
+
+/**
+ * Timestamp UTC dla 09:00 America/New_York (30 min przed otwarciem sesji NY)
+ * dla podanej daty YYYY-MM-DD, z uwzględnieniem DST w USA.
+ */
+function getPreNy0900TimestampUtc(dateKey: string): number {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const guessUtc = new Date(Date.UTC(y, m - 1, d, 14, 0, 0));
+  const offsetHours = getOffsetHoursForZone(guessUtc, NY_TZ);
+  const targetUtcMs = Date.UTC(y, m - 1, d, 9 - offsetHours, 0, 0);
+  return Math.floor(targetUtcMs / 1000);
+}
+
+function formatPreNyLabelPL(dateKey: string): string {
+  const tsSec = getPreNy0900TimestampUtc(dateKey);
+  return new Intl.DateTimeFormat("pl-PL", {
+    timeZone: WARSAW_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(tsSec * 1000));
 }
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function cleanJsonText(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
 }
 
 async function generateWithRetry(ai: GoogleGenAI, prompt: string, schema: any) {
@@ -55,7 +125,7 @@ async function generateWithRetry(ai: GoogleGenAI, prompt: string, schema: any) {
           },
         });
         if (response.text) {
-          return response.text;
+          return cleanJsonText(response.text);
         }
         throw new Error("Gemini zwróciło pustą odpowiedź.");
       } catch (err: any) {
@@ -80,13 +150,11 @@ async function getMarketSnapshots(targetDate?: string) {
     SYMBOLS.map(async (symbol) => {
       try {
         if (targetDate) {
-          const target14Utc = Math.floor(
-            new Date(targetDate + "T14:00:00Z").getTime() / 1000
-          );
-          const period1 = target14Utc - 3 * 24 * 60 * 60;
-          const period2 = target14Utc + 6 * 60 * 60;
+          const targetPreNy = getPreNy0900TimestampUtc(targetDate);
+          const period1 = targetPreNy - 3 * 24 * 60 * 60;
+          const period2 = targetPreNy + 6 * 60 * 60;
           const url =
-            "https://query1.finance.yahoo.com/v8/finance/chart/" +
+            "[https://query1.finance.yahoo.com/v8/finance/chart/](https://query1.finance.yahoo.com/v8/finance/chart/)" +
             encodeURIComponent(symbol) +
             "?interval=1h&period1=" +
             period1 +
@@ -95,7 +163,9 @@ async function getMarketSnapshots(targetDate?: string) {
           const res = await fetch(url, {
             headers: { "User-Agent": "Mozilla/5.0" },
             cache: "no-store",
+            signal: AbortSignal.timeout(8000),
           });
+          if (!res.ok) return { symbol, price: null, changePercent: null };
           const json = await res.json();
           const r = json?.chart?.result?.[0];
           const ts: number[] = r?.timestamp || [];
@@ -105,8 +175,8 @@ async function getMarketSnapshots(targetDate?: string) {
           let bestIdx = -1;
           let bestDiff = Infinity;
           ts.forEach((t, i) => {
-            if (typeof closes[i] === "number" && t <= target14Utc + 1800) {
-              const diff = Math.abs(t - target14Utc);
+            if (typeof closes[i] === "number" && t <= targetPreNy + 1800) {
+              const diff = Math.abs(t - targetPreNy);
               if (diff < bestDiff) {
                 bestDiff = diff;
                 bestIdx = i;
@@ -128,13 +198,15 @@ async function getMarketSnapshots(targetDate?: string) {
         }
 
         const url =
-          "https://query1.finance.yahoo.com/v8/finance/chart/" +
+          "[https://query1.finance.yahoo.com/v8/finance/chart/](https://query1.finance.yahoo.com/v8/finance/chart/)" +
           encodeURIComponent(symbol) +
           "?interval=1d&range=2d";
         const res = await fetch(url, {
           headers: { "User-Agent": "Mozilla/5.0" },
           cache: "no-store",
+          signal: AbortSignal.timeout(8000),
         });
+        if (!res.ok) return { symbol, price: null, changePercent: null };
         const json = await res.json();
         const meta = json?.chart?.result?.[0]?.meta;
         const price = meta?.regularMarketPrice ?? null;
@@ -182,6 +254,7 @@ async function getCalendarSummaries() {
       bullishPercent: number;
       bearishPercent: number;
       confidencePercent: number;
+      source?: string;
     }
   > = {};
 
@@ -200,6 +273,7 @@ async function getCalendarSummaries() {
             bullishPercent: item.bullishPercent,
             bearishPercent: item.bearishPercent,
             confidencePercent: item.confidencePercent,
+            source: item.source,
           };
         }
       } catch {
@@ -219,19 +293,47 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ calendar });
     }
 
+    const isCron = req.nextUrl.searchParams.get("cron") === "1";
+    if (isCron) {
+      const cronSecret = process.env.CRON_SECRET;
+      if (cronSecret) {
+        const auth = req.headers.get("authorization");
+        if (auth !== `Bearer ${cronSecret}`) {
+          return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+      }
+      // Zapis tylko pół godziny przed otwarciem NY (09:xx America/New_York)
+      const hourNY = getHourInZone(new Date(), NY_TZ);
+      if (hourNY !== 9) {
+        return NextResponse.json({
+          skipped: true,
+          reason: `W Nowym Jorku jest godzina ${hourNY}:xx (czeka na 09:xx).`,
+        });
+      }
+    }
+
     const requestedDate = req.nextUrl.searchParams.get("date");
+    if (requestedDate && !isValidDateKey(requestedDate)) {
+      return NextResponse.json(
+        { error: "Nieprawidłowy format daty. Użyj YYYY-MM-DD." },
+        { status: 400 }
+      );
+    }
+
     const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
     const todayKey = getTodayKey();
     const targetKey = requestedDate || todayKey;
     const isHistorical = targetKey < todayKey;
+    const preNyTimePL = formatPreNyLabelPL(targetKey);
 
-    if (!forceRefresh && redis) {
+    if (!forceRefresh && !isCron && redis) {
       const saved: any = await redis.get("nq_bias:" + targetKey);
-      if (saved && saved.marketEvents) {
+      if (saved) {
         const calendar = await getCalendarSummaries();
         return NextResponse.json({
           ...saved,
           dateKey: targetKey,
+          preNyTimePL: saved.preNyTimePL || preNyTimePL,
           calendar,
         });
       }
@@ -253,18 +355,14 @@ export async function GET(req: NextRequest) {
     const ai = new GoogleGenAI({ apiKey });
 
     const headlinesText = isHistorical
-      ? "- Analiza historyczna dla daty " +
-        targetKey +
-        " na moment ok. 15:00 CET (14:00 UTC), tuż przed otwarciem sesji w Nowym Jorku. Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później."
+      ? `- Analiza historyczna dla daty ${targetKey} na moment 09:00 czasu NY (ok. ${preNyTimePL} czasu PL, 30 min przed otwarciem sesji). Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później.`
       : headlines.length
       ? headlines.map((h) => "- " + h).join("\n")
       : "- Brak nagłówków RSS (bazuj na korelacjach)";
 
     const prompt = [
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Nasdaq 100 (NQ).",
-      "Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) oraz sytuację kalendarzowo-sesyjną dla NQ na dzień " +
-        targetKey +
-        ".",
+      `Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) oraz sytuację kalendarzowo-sesyjną dla NQ na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
       "",
       "Dane rynkowe (Yahoo Finance):",
       JSON.stringify(markets, null, 2),
@@ -277,8 +375,8 @@ export async function GET(req: NextRequest) {
       "2. confidencePercent to pewność sygnału (0-100).",
       '3. direction to "BULLISH", "BEARISH" albo "NEUTRAL / RANGE".',
       "4. W sekcji marketEvents określ:",
-      "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie (np. 4 lipca, Thanksgiving, Wigilia, Boże Narodzenie, MLK Day, Presidents Day, Memorial Day, Juneteenth, Labor Day, Nowy Rok). W przeciwnym razie false.",
-      "   - sessionClosePL: dokładna godzina zamknięcia regularnej/futures sesji NQ w CZASIE POLSKIM (uwzględniając zmianę czasu USA vs Polska! Standardowo: 22:00 gdy trwa czas zimowy w USA/Polsce albo 23:00? Pamiętaj: normalnie NY zamyka się o 16:00 ET / 22:00 CET, a futures CME mają przerwę o 23:00 CET; w dni wczesnego zamknięcia np. 13:00 ET to 19:00 CET / 19:15 CET; przy braku przesunięcia zmian czasu różnica to 5h zamiast 6h). Napisz krótko, np. '23:00 (Normalne zamknięcie)', '22:00 (Zmiana czasu)' albo '19:15 (Wczesne zamknięcie - Wigilia)'.",
+      "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie. W przeciwnym razie false.",
+      "   - sessionClosePL: dokładna godzina zamknięcia regularnej/futures sesji NQ w CZASIE POLSKIM (uwzględniając zmianę czasu USA vs Polska).",
       "   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, itp.). Jeśli nie ma, zostaw pustą tablicę [].",
       "   - tradingNote: 1 krótkie zdanie o volatility / czy warunki są dobre do tradingu w ten dzień (po polsku).",
       "5. Pisz krótko, konkretnie, po polsku.",
@@ -349,10 +447,22 @@ export async function GET(req: NextRequest) {
           );
     const bearishPercent = 100 - bullishPercent;
 
+    const existingOfficial: any =
+      redis && !isCron ? await redis.get("nq_bias:" + targetKey) : null;
+    const preserveOfficial =
+      forceRefresh && existingOfficial?.source === "live_pre_ny_0900";
+
     const payload = {
       updatedAt: new Date().toISOString(),
       dateKey: targetKey,
-      source: isHistorical ? "backfill_1500_approx" : "live_1500",
+      preNyTimePL,
+      source: isCron
+        ? "live_pre_ny_0900"
+        : preserveOfficial
+        ? "manual_override"
+        : isHistorical
+        ? "backfill_pre_ny_0900_approx"
+        : "live_pre_ny_0900",
       direction: analysis.direction,
       bullishPercent,
       bearishPercent,
@@ -375,8 +485,12 @@ export async function GET(req: NextRequest) {
     };
 
     if (redis) {
-      await redis.set("nq_bias:" + targetKey, payload);
-      await redis.sadd("nq_bias_dates", targetKey);
+      if (preserveOfficial) {
+        await redis.set("nq_bias_manual:" + targetKey, payload);
+      } else {
+        await redis.set("nq_bias:" + targetKey, payload);
+        await redis.sadd("nq_bias_dates", targetKey);
+      }
     }
 
     const calendar = await getCalendarSummaries();
