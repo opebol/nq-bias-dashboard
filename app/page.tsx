@@ -80,11 +80,11 @@ const SYMBOL_LABELS: Record<string, string> = {
   "^TNX": "Obligacje 10Y",
   "DX-Y.NYB": "Dolar (DXY)",
   "^VIX": "Strach (VIX)",
+  SMH: "Półprzewodniki (SMH)",
+  "CL=F": "Ropa (WTI)",
   NVDA: "Nvidia",
   AAPL: "Apple",
   MSFT: "Microsoft",
-  SMH: "Półprzewodniki (SMH)",
-  "CL=F": "Ropa (WTI)",
 };
 
 const MONTH_NAMES = [
@@ -366,14 +366,11 @@ export default function HomePage() {
                 onChange={(e) => setViewMonth(Number(e.target.value))}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
               >
-                {MONTH_NAMES.map((name, idx) => {
-                  const disabledMonth = viewYear === MIN_YEAR && idx === 0 ? false : false;
-                  return (
-                    <option key={name} value={idx} disabled={disabledMonth}>
-                      {name}
-                    </option>
-                  );
-                })}
+                {MONTH_NAMES.map((name, idx) => (
+                  <option key={name} value={idx}>
+                    {name}
+                  </option>
+                ))}
               </select>
 
               <select
@@ -563,76 +560,97 @@ export default function HomePage() {
           )}
 
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="text-xs uppercase tracking-wider text-slate-400">
-                  Główny Bias NQ {data.dateKey ? "(" + data.dateKey + ")" : ""}
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <span
-                    className={
-                      "rounded-full border px-4 py-1 text-sm font-semibold " +
-                      directionStyle
-                    }
-                  >
-                    {data.direction}
-                  </span>
-                  <span className="text-sm text-slate-300">
-                    Pewność sygnału:{" "}
-                    <strong className="text-white">
-                      {data.confidencePercent}%
-                    </strong>
-                  </span>
-                  {data.source && (
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                      {data.source === "live_pre_ny_0900"
-                        ? `ZAPIS 09:00 NY${
-                            data.preNyTimePL
-                              ? " (" + data.preNyTimePL + " PL)"
-                              : ""
-                          }`
-                        : data.source === "hourly_preview"
-                        ? "PODGLĄD (MAX 1/H)"
-                        : data.source === "manual_override"
-                        ? "PRZELICZENIE RĘCZNE"
-                        : `SYMULACJA 09:00 NY${
-                            data.preNyTimePL
-                              ? " (" + data.preNyTimePL + " PL)"
-                              : ""
-                          }`}
+            <div className="grid gap-5 lg:grid-cols-12 lg:items-center">
+              <div className="lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs uppercase tracking-wider text-slate-400">
+                      Główny Bias NQ {data.dateKey ? "(" + data.dateKey + ")" : ""}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      <span
+                        className={
+                          "rounded-full border px-4 py-1 text-sm font-semibold " +
+                          directionStyle
+                        }
+                      >
+                        {data.direction}
+                      </span>
+                      <span className="text-sm text-slate-300">
+                        Pewność sygnału:{" "}
+                        <strong className="text-white">
+                          {data.confidencePercent}%
+                        </strong>
+                      </span>
+                      {data.source && (
+                        <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                          {data.source === "live_pre_ny_0900"
+                            ? `ZAPIS 09:00 NY${
+                                data.preNyTimePL
+                                  ? " (" + data.preNyTimePL + " PL)"
+                                  : ""
+                              }`
+                            : data.source === "hourly_preview"
+                            ? "PODGLĄD (MAX 1/H)"
+                            : data.source === "manual_override"
+                            ? "PRZELICZENIE RĘCZNE"
+                            : `SYMULACJA 09:00 NY${
+                                data.preNyTimePL
+                                  ? " (" + data.preNyTimePL + " PL)"
+                                  : ""
+                              }`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-right text-xs text-slate-400">
+                    <div>
+                      Zapisano: {new Date(data.updatedAt).toLocaleString("pl-PL")}
+                    </div>
+                    <div className="mt-1">
+                      Przeanalizowane newsy: {data.headlinesCount}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-5">
+                  <div className="mb-2 flex justify-between text-sm font-medium">
+                    <span className="text-emerald-400">
+                      Bullish {data.bullishPercent}%
                     </span>
-                  )}
+                    <span className="text-rose-400">
+                      Bearish {data.bearishPercent}%
+                    </span>
+                  </div>
+                  <div className="flex h-4 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="bg-emerald-500 transition-all duration-500"
+                      style={{ width: data.bullishPercent + "%" }}
+                    />
+                    <div
+                      className="bg-rose-500 transition-all duration-500"
+                      style={{ width: data.bearishPercent + "%" }}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="text-right text-xs text-slate-400">
-                <div>
-                  Zapisano: {new Date(data.updatedAt).toLocaleString("pl-PL")}
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 lg:col-span-5">
+                <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                  Kiedy ten bias przestaje działać (Invalidation)
                 </div>
-                <div className="mt-1">
-                  Przeanalizowane newsy: {data.headlinesCount}
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-100">
+                  {data.invalidation}
+                </p>
+                <div className="mt-3 border-t border-amber-500/20 pt-2.5 text-xs text-amber-100/90">
+                  <strong className="text-amber-300">Wniosek: </strong>
+                  {data.direction === "BEARISH"
+                    ? `Przewaga podaży (${data.bearishPercent}%), pewność ${data.confidencePercent}%. Dopóki warunek powyżej nie zostanie spełniony, scenariusz spadkowy zostaje w grze.`
+                    : data.direction === "BULLISH"
+                    ? `Przewaga popytu (${data.bullishPercent}%), pewność ${data.confidencePercent}%. Dopóki warunek powyżej nie zostanie spełniony, scenariusz wzrostowy zostaje w grze.`
+                    : `Brak wyraźnej przewagi (pewność ${data.confidencePercent}%). Rynek jest w równowadze — czekaj na wybicie kierunku.`}
                 </div>
-              </div>
-            </div>
-
-            <div className="mt-6">
-              <div className="mb-2 flex justify-between text-sm font-medium">
-                <span className="text-emerald-400">
-                  Bullish {data.bullishPercent}%
-                </span>
-                <span className="text-rose-400">
-                  Bearish {data.bearishPercent}%
-                </span>
-              </div>
-              <div className="flex h-4 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="bg-emerald-500 transition-all duration-500"
-                  style={{ width: data.bullishPercent + "%" }}
-                />
-                <div
-                  className="bg-rose-500 transition-all duration-500"
-                  style={{ width: data.bearishPercent + "%" }}
-                />
               </div>
             </div>
           </section>
@@ -885,13 +903,6 @@ export default function HomePage() {
                 ))}
               </ul>
             </div>
-          </section>
-
-          <section className="rounded-2xl border border-amber-500/25 bg-amber-500/5 p-5">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-              Co neguje ten bias (Invalidation)
-            </h3>
-            <p className="mt-1.5 text-sm text-slate-200">{data.invalidation}</p>
           </section>
         </div>
       )}
