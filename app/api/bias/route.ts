@@ -552,6 +552,34 @@ async function getHeadlines() {
   return headlines.slice(0, 24);
 }
 
+async function settlePastOutcomes() {
+  const map: Record<string, NullableOutcome> = {};
+  if (!redis) return map;
+
+  const todayKey = getTodayKey();
+  const dates = ((await redis.smembers("nq_bias_dates")) || []) as string[];
+  const recentDates = dates.sort().reverse().slice(0, 120);
+
+  for (const d of recentDates) {
+    if (d >= todayKey) continue;
+    try {
+      const item: any = await redis.get("nq_bias:" + d);
+      if (!item) continue;
+      let outcome: NullableOutcome = item.outcome ?? null;
+      if (!outcome) {
+        outcome = await evaluateSessionOutcome(d, item.direction);
+        if (outcome) {
+          await redis.set("nq_bias:" + d, { ...item, outcome });
+        }
+      }
+      map[d] = outcome;
+    } catch {
+      // Ignoruj pojedynczy wpis
+    }
+  }
+  return map;
+}
+
 async function getCalendarSummaries() {
   const map: Record<
     string,
@@ -567,7 +595,6 @@ async function getCalendarSummaries() {
 
   if (!redis) return map;
 
-  const todayKey = getTodayKey();
   const dates = ((await redis.smembers("nq_bias_dates")) || []) as string[];
   const recentDates = dates.sort().reverse().slice(0, 120);
 
@@ -576,20 +603,13 @@ async function getCalendarSummaries() {
       try {
         const item: any = await redis.get("nq_bias:" + d);
         if (item) {
-          let outcome: NullableOutcome = item.outcome ?? null;
-          if (!outcome && d < todayKey) {
-            outcome = await evaluateSessionOutcome(d, item.direction);
-            if (outcome) {
-              await redis.set("nq_bias:" + d, { ...item, outcome });
-            }
-          }
           map[d] = {
             direction: item.direction,
             bullishPercent: item.bullishPercent,
             bearishPercent: item.bearishPercent,
             confidencePercent: item.confidencePercent,
             source: item.source,
-            outcome,
+            outcome: item.outcome ?? null,
           };
         }
       } catch {
@@ -604,12 +624,8 @@ async function getCalendarSummaries() {
 export async function GET(req: NextRequest) {
   try {
     const mode = req.nextUrl.searchParams.get("mode");
-    if (mode === "calendar") {
-      const calendar = await getCalendarSummaries();
-      return NextResponse.json({ calendar });
-    }
-
     const isCron = req.nextUrl.searchParams.get("cron") === "1";
+
     if (isCron) {
       const cronSecret = process.env.CRON_SECRET;
       if (cronSecret) {
@@ -618,6 +634,19 @@ export async function GET(req: NextRequest) {
           return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
       }
+
+      if (mode === "settle") {
+        const hourNY = getHourInZone(new Date(), NY_TZ);
+        if (hourNY !== 18) {
+          return NextResponse.json({
+            skipped: true,
+            reason: `Settle czeka na 18:00 NY (obecnie ${hourNY}:xx NY).`,
+          });
+        }
+        const settled = await settlePastOutcomes();
+        return NextResponse.json({ settled: true, outcomes: settled });
+      }
+
       const hourNY = getHourInZone(new Date(), NY_TZ);
       if (hourNY !== 9) {
         return NextResponse.json({
@@ -625,6 +654,11 @@ export async function GET(req: NextRequest) {
           reason: `W Nowym Jorku jest godzina ${hourNY}:xx (czeka na 09:xx).`,
         });
       }
+    }
+
+    if (mode === "calendar") {
+      const calendar = await getCalendarSummaries();
+      return NextResponse.json({ calendar });
     }
 
     const requestedDate = req.nextUrl.searchParams.get("date");
@@ -647,24 +681,11 @@ export async function GET(req: NextRequest) {
       : null;
 
     if (!isCron && existingOfficial) {
-      let outcome: NullableOutcome = existingOfficial.outcome ?? null;
-      if (!outcome && isHistorical && redis) {
-        outcome = await evaluateSessionOutcome(
-          targetKey,
-          existingOfficial.direction
-        );
-        if (outcome) {
-          await redis.set("nq_bias:" + targetKey, {
-            ...existingOfficial,
-            outcome,
-          });
-        }
-      }
       const isOfficialSaved = existingOfficial.source === "live_pre_ny_0900";
       const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
       return NextResponse.json({
         ...existingOfficial,
-        outcome,
+        outcome: existingOfficial.outcome ?? null,
         dateKey: targetKey,
         preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
         lockedAfter1500: isOfficialSaved || afterPreNy,
@@ -807,10 +828,6 @@ export async function GET(req: NextRequest) {
     const isPreWindowPreview =
       !isCron && !isHistorical && !afterPreNy && !existingOfficial;
 
-    const outcome = isHistorical
-      ? await evaluateSessionOutcome(targetKey, analysis.direction)
-      : null;
-
     const payload = {
       updatedAt: new Date().toISOString(),
       dateKey: targetKey,
@@ -842,7 +859,7 @@ export async function GET(req: NextRequest) {
       trend,
       markets,
       headlinesCount: headlines.length,
-      outcome,
+      outcome: existingOfficial?.outcome ?? null,
     };
 
     if (redis) {
@@ -853,9 +870,6 @@ export async function GET(req: NextRequest) {
       } else {
         await redis.set("nq_bias:" + targetKey, payload);
         await redis.sadd("nq_bias_dates", targetKey);
-        if (isCron) {
-          await getCalendarSummaries();
-        }
       }
     }
 
