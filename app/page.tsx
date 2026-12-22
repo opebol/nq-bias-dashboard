@@ -15,16 +15,43 @@ type MarketEvents = {
   tradingNote: string;
 };
 
+type TrendData = {
+  regime:
+    | "STRONG UPTREND"
+    | "UPTREND"
+    | "RANGE / MIXED"
+    | "DOWNTREND"
+    | "STRONG DOWNTREND";
+  currentPrice: number | null;
+  ema20: number | null;
+  sma50: number | null;
+  sma200: number | null;
+  aboveEma20: boolean | null;
+  aboveSma50: boolean | null;
+  aboveSma200: boolean | null;
+  rsi14: number | null;
+  change5d: number | null;
+  change20d: number | null;
+  pdh: number | null;
+  pdl: number | null;
+  pdc: number | null;
+  vsPrevDay: "ABOVE_PDH" | "BELOW_PDL" | "INSIDE_RANGE" | "UNKNOWN";
+  esChange5d: number | null;
+  nqVsEs5d: number | null;
+};
+
 type CalendarSummary = {
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
   bullishPercent: number;
   bearishPercent: number;
   confidencePercent: number;
+  source?: string;
 };
 
 type BiasData = {
   updatedAt: string;
   dateKey?: string;
+  preNyTimePL?: string;
   source?: string;
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
   bullishPercent: number;
@@ -35,6 +62,7 @@ type BiasData = {
   bearishDrivers: string[];
   invalidation: string;
   marketEvents?: MarketEvents;
+  trend?: TrendData | null;
   markets: MarketItem[];
   headlinesCount: number;
   calendar?: Record<string, CalendarSummary>;
@@ -78,9 +106,14 @@ function pad2(n: number) {
   return n < 10 ? "0" + n : String(n);
 }
 
+function fmtPct(v: number | null) {
+  if (v === null || v === undefined) return "—";
+  return (v > 0 ? "+" : "") + v + "%";
+}
+
 export default function HomePage() {
   const todayKey = getTodayPL();
-  const [data, setData] = useState<BiasData | null>(null);
+  const [data, setData] = useState<BiasData null |>(null);
   const [calendarMap, setCalendarMap] = useState<Record<string, CalendarSummary>>({});
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
@@ -91,6 +124,19 @@ export default function HomePage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  async function loadCalendarOnly() {
+    try {
+      const res = await fetch("/api/bias?mode=calendar", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.calendar) {
+        setCalendarMap(json.calendar);
+      }
+    } catch {
+      // ignoruj
+    }
+  }
 
   async function loadBias(date: string, refresh = false) {
     setLoading(true);
@@ -117,6 +163,7 @@ export default function HomePage() {
   }
 
   useEffect(() => {
+    loadCalendarOnly();
     loadBias(selectedDate);
   }, []);
 
@@ -149,6 +196,13 @@ export default function HomePage() {
       ? "bg-rose-500/15 text-rose-400 border-rose-500/40"
       : "bg-amber-500/15 text-amber-300 border-amber-500/40";
 
+  const trendBadgeStyle =
+    data?.trend?.regime === "STRONG UPTREND" || data?.trend?.regime === "UPTREND"
+      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+      : data?.trend?.regime === "STRONG DOWNTREND" || data?.trend?.regime === "DOWNTREND"
+      ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+      : "border-amber-500/40 bg-amber-500/15 text-amber-200";
+
   return (
     <main className="mx-auto max-w-6xl px-4 py-10">
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -157,7 +211,7 @@ export default function HomePage() {
             NQ Macro Bias Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Auto-aktualizacja: Pn–Pt 09:00 NY (30 min przed otwarciem) • Kliknij dzień w kalendarzu, aby zobaczyć bias i newsy
+            Auto-aktualizacja: Pn–Pt 09:00 NY (30 min przed otwarciem) • Makro + Trend D1 + Newsy
           </p>
         </div>
 
@@ -172,9 +226,10 @@ export default function HomePage() {
           <button
             onClick={() => loadBias(selectedDate, true)}
             disabled={loading}
+            title="Przelicza ręcznie (nie nadpisuje zapisu live)"
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading ? "Analizuję..." : "Odśwież dzień"}
+            {loading ? "Analizuję..." : "Przelicz ręcznie"}
           </button>
         </div>
       </div>
@@ -325,7 +380,7 @@ export default function HomePage() {
 
       {loading && !data ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center text-slate-400">
-          Pobieram dane rynkowe, newsy i generuję bias dla NQ...
+          Pobieram dane rynkowe, trend D1, newsy i generuję bias dla NQ...
         </div>
       ) : null}
 
@@ -414,9 +469,11 @@ export default function HomePage() {
                   </span>
                   {data.source && (
                     <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                      {data.source === "live_1500"
-                        ? "ZAPIS 15:00"
-                        : "SYMULACJA 15:00"}
+                      {data.source === "live_pre_ny_0900"
+                        ? `ZAPIS 09:00 NY${data.preNyTimePL ? " (" + data.preNyTimePL + " PL)" : ""}`
+                        : data.source === "manual_override"
+                        ? "PRZELICZENIE RĘCZNE"
+                        : `SYMULACJA 09:00 NY${data.preNyTimePL ? " (" + data.preNyTimePL + " PL)" : ""}`}
                     </span>
                   )}
                 </div>
@@ -454,6 +511,138 @@ export default function HomePage() {
               </div>
             </div>
           </section>
+
+          {data.trend && (
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+                  Trend & Struktura (D1 — NQ=F)
+                </h2>
+                <span
+                  className={
+                    "rounded-full border px-3 py-1 text-xs font-semibold " +
+                    trendBadgeStyle
+                  }
+                >
+                  {data.trend.regime}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="text-xs text-slate-400">Średnie (EMA20 / SMA50 / 200)</div>
+                  <div className="mt-1.5 space-y-0.5 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">EMA 20:</span>
+                      <span className={data.trend.aboveEma20 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                        {data.trend.ema20 ?? "—"} {data.trend.aboveEma20 ? "↑" : "↓"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">SMA 50:</span>
+                      <span className={data.trend.aboveSma50 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                        {data.trend.sma50 ?? "—"} {data.trend.aboveSma50 ? "↑" : "↓"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">SMA 200:</span>
+                      <span className={data.trend.aboveSma200 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                        {data.trend.sma200 ?? "—"} {data.trend.aboveSma200 ? "↑" : "↓"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="text-xs text-slate-400">Momentum & RSI (14)</div>
+                  <div className="mt-1.5 space-y-0.5 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">5D:</span>
+                      <span className={(data.trend.change5d ?? 0) >= 0 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                        {fmtPct(data.trend.change5d)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">20D:</span>
+                      <span className={(data.trend.change20d ?? 0) >= 0 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                        {fmtPct(data.trend.change20d)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">RSI 14:</span>
+                      <span
+                        className={
+                          "font-semibold " +
+                          ((data.trend.rsi14 ?? 50) > 70
+                            ? "text-rose-400"
+                            : (data.trend.rsi14 ?? 50) < 30
+                            ? "text-emerald-400"
+                            : "text-white")
+                        }
+                      >
+                        {data.trend.rsi14 ?? "—"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="text-xs text-slate-400">Poprzedni dzień (PDH/PDL)</div>
+                  <div className="mt-1.5 space-y-0.5 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">PDH:</span>
+                      <span className="text-slate-200 font-medium">{data.trend.pdh ?? "—"}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">PDL:</span>
+                      <span className="text-slate-200 font-medium">{data.trend.pdl ?? "—"}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Pozycja:</span>
+                      <span className="text-blue-300 font-medium">
+                        {data.trend.vsPrevDay === "ABOVE_PDH"
+                          ? "Nad PDH"
+                          : data.trend.vsPrevDay === "BELOW_PDL"
+                          ? "Pod PDL"
+                          : data.trend.vsPrevDay === "INSIDE_RANGE"
+                          ? "W środku"
+                          : "—"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="text-xs text-slate-400">Siła NQ vs ES (5D)</div>
+                  <div className="mt-1.5 space-y-0.5 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">ES 5D:</span>
+                      <span className="text-slate-200 font-medium">{fmtPct(data.trend.esChange5d)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Spread:</span>
+                      <span
+                        className={
+                          (data.trend.nqVsEs5d ?? 0) >= 0
+                            ? "text-emerald-400 font-semibold"
+                            : "text-rose-400 font-semibold"
+                        }
+                      >
+                        {fmtPct(data.trend.nqVsEs5d)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 pt-0.5">
+                      {(data.trend.nqVsEs5d ?? 0) > 0
+                        ? "NQ prowadzi rynek"
+                        : (data.trend.nqVsEs5d ?? 0) < 0
+                        ? "NQ słabszy od S&P"
+                        : "Remis z S&P"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
 
           <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {data.markets.map((m) => {
