@@ -40,7 +40,13 @@ const RSS_FEEDS = [
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
-const MODEL_NAME = "gemini-3.5-flash-lite";
+const DEFAULT_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+];
 
 const NY_TZ = "America/New_York";
 const WARSAW_TZ = "Europe/Warsaw";
@@ -76,6 +82,8 @@ type SessionOutcome = {
   actualDirection: "UP" | "DOWN" | "FLAT";
   changePercent: number;
   isHit: boolean | null;
+  open0930?: number | null;
+  close1600?: number | null;
 };
 
 type NullableOutcome = SessionOutcome | null;
@@ -97,6 +105,15 @@ function getHourInZone(date: Date, timeZone: string): number {
     hour12: false,
   }).format(date);
   return Number(hourStr);
+}
+
+function getNyTimeHHMM(tsSec: number): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: NY_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(tsSec * 1000));
 }
 
 function getOffsetHoursForZone(date: Date, timeZone: string): number {
@@ -182,17 +199,22 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
   return null;
 }
 
+/**
+ * Liczy wynik WYŁĄCZNIE dla sesji NY: 09:30 NY (open) -> 16:00 NY (close).
+ * Używa świec 30m z Yahoo Finance dla NQ=F.
+ */
 async function evaluateSessionOutcome(
   dateKey: string,
   biasDirection: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE"
 ): Promise<NullableOutcome> {
   try {
-    const startSec = getPreNy0900TimestampUtc(dateKey) - 24 * 60 * 60;
-    const endSec = getPreNy0900TimestampUtc(dateKey) + 3 * 24 * 60 * 60;
+    const startSec = getPreNy0900TimestampUtc(dateKey) - 60 * 60;
+    const endSec = getPreNy0900TimestampUtc(dateKey) + 12 * 60 * 60;
+
     const json = await fetchYahooJson(
       "/v8/finance/chart/" +
         encodeURIComponent("NQ=F") +
-        "?interval=1d&period1=" +
+        "?interval=30m&period1=" +
         startSec +
         "&period2=" +
         endSec
@@ -205,32 +227,56 @@ async function evaluateSessionOutcome(
     const opens: (number | null)[] = quote.open || [];
     const closes: (number | null)[] = quote.close || [];
 
+    let open0930: number | null = null;
+    let close1600: number | null = null;
+
     for (let i = 0; i < ts.length; i++) {
       const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
         timeZone: NY_TZ,
       });
-      if (dateStr === dateKey) {
-        const o = opens[i];
-        const c = closes[i];
-        if (typeof o === "number" && typeof c === "number" && o > 0) {
-          const changePercent = Number((((c - o) / o) * 100).toFixed(2));
-          const actualDirection: SessionOutcome["actualDirection"] =
-            changePercent > 0.05
-              ? "UP"
-              : changePercent < -0.05
-              ? "DOWN"
-              : "FLAT";
-          let isHit: boolean | null = null;
-          if (biasDirection === "BULLISH") {
-            isHit = actualDirection === "UP";
-          } else if (biasDirection === "BEARISH") {
-            isHit = actualDirection === "DOWN";
-          }
-          return { actualDirection, changePercent, isHit };
-        }
+      if (dateStr !== dateKey) continue;
+
+      const hhmm = getNyTimeHHMM(ts[i]);
+      const o = opens[i];
+      const c = closes[i];
+
+      if (hhmm === "09:30" && typeof o === "number" && o > 0) {
+        open0930 = Number(o.toFixed(2));
+      }
+      // Świeca 15:30-16:00 NY zamyka się dokładnie o 16:00 NY
+      if (hhmm === "15:30" && typeof c === "number" && c > 0) {
+        close1600 = Number(c.toFixed(2));
+      }
+      // Fallback gdyby brakowało świecy 15:30
+      if (hhmm === "16:00" && close1600 === null && typeof o === "number" && o > 0) {
+        close1600 = Number(o.toFixed(2));
       }
     }
-    return null;
+
+    if (open0930 === null || close1600 === null || open0930 <= 0) {
+      return null;
+    }
+
+    const changePercent = Number(
+      (((close1600 - open0930) / open0930) * 100).toFixed(2)
+    );
+    const actualDirection: SessionOutcome["actualDirection"] =
+      close1600 > open0930 ? "UP" : close1600 < open0930 ? "DOWN" : "FLAT";
+
+    let isHit: boolean | null = null;
+    if (biasDirection === "BULLISH") {
+      isHit = close1600 > open0930;
+    } else if (biasDirection === "BEARISH") {
+      isHit = close1600 < open0930;
+    }
+
+    return {
+      actualDirection,
+      changePercent,
+      isHit,
+      open0930,
+      close1600,
+    };
   } catch {
     return null;
   }
@@ -433,38 +479,48 @@ async function getTrendContext(
   }
 }
 
-async function generateWithRetry(ai: GoogleGenAI, prompt: string, schema: any) {
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  prompt: string,
+  schema: any
+): Promise<{ text: string; modelUsed: string }> {
   let lastError: any = null;
 
-  for (let attempt = 1; attempt <= 5; attempt++) {
-    try {
-      const response = await ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: schema,
-        },
-      });
-      if (response.text) {
-        return cleanJsonText(response.text);
+  for (const modelName of DEFAULT_MODELS) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: schema,
+          },
+        });
+        if (response.text) {
+          return { text: cleanJsonText(response.text), modelUsed: modelName };
+        }
+        throw new Error(`Model ${modelName} zwrócił pustą odpowiedź.`);
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || "");
+        const isNotFound =
+          msg.includes("404") ||
+          msg.includes("NOT_FOUND") ||
+          msg.includes("not found");
+        if (isNotFound) break; // Od razu przejdź do kolejnego modelu
+        const isTransient =
+          msg.includes("503") ||
+          msg.includes("UNAVAILABLE") ||
+          msg.includes("high demand") ||
+          msg.includes("429");
+        if (!isTransient) break;
+        await sleep(attempt * 900 + Math.floor(Math.random() * 350));
       }
-      throw new Error("Gemini zwróciło pustą odpowiedź.");
-    } catch (err: any) {
-      lastError = err;
-      const msg = String(err?.message || "");
-      const isTransient =
-        msg.includes("503") ||
-        msg.includes("UNAVAILABLE") ||
-        msg.includes("high demand") ||
-        msg.includes("429");
-      if (!isTransient) break;
-      const jitter = Math.floor(Math.random() * 450);
-      await sleep(attempt * 1100 + jitter);
     }
   }
 
-  throw lastError || new Error("Model AI jest chwilowo niedostępny.");
+  throw lastError || new Error("Żaden model AI z listy nie był dostępny.");
 }
 
 async function getMarketSnapshots(targetDate?: string) {
@@ -565,12 +621,13 @@ async function settlePastOutcomes() {
   const recentDates = dates.sort().reverse().slice(0, 120);
 
   for (const d of recentDates) {
-    if (d >= todayKey) continue;
+    // Rozliczaj dni przeszłe oraz dzisiejszy dzień (wywoływane o 18:00 NY)
+    if (d > todayKey) continue;
     try {
       const item: any = await redis.get("nq_bias:" + d);
       if (!item) continue;
       let outcome: NullableOutcome = item.outcome ?? null;
-      if (!outcome) {
+      if (!outcome || typeof outcome.open0930 !== "number") {
         outcome = await evaluateSessionOutcome(d, item.direction);
         if (outcome) {
           await redis.set("nq_bias:" + d, { ...item, outcome });
@@ -599,6 +656,7 @@ async function getCalendarSummaries() {
 
   if (!redis) return map;
 
+  const todayKey = getTodayKey();
   const dates = ((await redis.smembers("nq_bias_dates")) || []) as string[];
   const recentDates = dates.sort().reverse().slice(0, 120);
 
@@ -607,13 +665,21 @@ async function getCalendarSummaries() {
       try {
         const item: any = await redis.get("nq_bias:" + d);
         if (item) {
+          let outcome: NullableOutcome = item.outcome ?? null;
+          // Dla starych dat (d < todayKey) jeśli nie mają jeszcze outcome 09:30-16:00 NY -> przelicz i zapisz
+          if (d < todayKey && (!outcome || typeof outcome.open0930 !== "number")) {
+            outcome = await evaluateSessionOutcome(d, item.direction);
+            if (outcome) {
+              await redis.set("nq_bias:" + d, { ...item, outcome });
+            }
+          }
           map[d] = {
             direction: item.direction,
             bullishPercent: item.bullishPercent,
             bearishPercent: item.bearishPercent,
             confidencePercent: item.confidencePercent,
             source: item.source,
-            outcome: item.outcome ?? null,
+            outcome,
           };
         }
       } catch {
@@ -685,10 +751,27 @@ export async function GET(req: NextRequest) {
       : null;
 
     if (!isCron && existingOfficial) {
+      let outcome: NullableOutcome = existingOfficial.outcome ?? null;
+      if (
+        isHistorical &&
+        redis &&
+        (!outcome || typeof outcome.open0930 !== "number")
+      ) {
+        outcome = await evaluateSessionOutcome(
+          targetKey,
+          existingOfficial.direction
+        );
+        if (outcome) {
+          await redis.set("nq_bias:" + targetKey, {
+            ...existingOfficial,
+            outcome,
+          });
+        }
+      }
       const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
       return NextResponse.json({
         ...existingOfficial,
-        outcome: existingOfficial.outcome ?? null,
+        outcome,
         dateKey: targetKey,
         preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
         lockedAfter1500: true,
@@ -743,14 +826,14 @@ export async function GET(req: NextRequest) {
     const ai = new GoogleGenAI({ apiKey });
 
     const headlinesText = isHistorical
-      ? `- Analiza historyczna dla daty ${targetKey} na moment 09:00 czasu NY (ok. ${preNyTimePL} czasu PL, 30 min przed otwarciem sesji). Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później.`
+      ? `- Analiza historyczna dla daty ${targetKey} na moment 09:00 czasu NY (ok. ${preNyTimePL} czasu PL, 30 min przed otwarciem sesji NY 09:30-16:00). Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później.`
       : headlines.length
       ? headlines.map((h) => "- " + h).join("\n")
       : "- Brak nagłówków RSS (bazuj na korelacjach i trendzie)";
 
     const prompt = [
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Nasdaq 100 (NQ).",
-      `Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) oraz sytuację kalendarzowo-sesyjną dla NQ na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
+      `Oceń GŁÓWNY bias dla SESJI NOWOJORSKIEJ (09:30-16:00 NY) na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
       "",
       "Dane rynkowe (Yahoo Finance, w tym SMH półprzewodniki i CL=F ropa):",
       JSON.stringify(markets, null, 2),
@@ -765,7 +848,7 @@ export async function GET(req: NextRequest) {
       "1. bullishPercent + bearishPercent MUSI równać się dokładnie 100 (liczby całkowite).",
       "2. confidencePercent to pewność sygnału (0-100).",
       '3. direction to "BULLISH", "BEARISH" albo "NEUTRAL / RANGE".',
-      "4. Łącz: (a) strukturę D1 (EMA20/SMA50/SMA200, RSI14, 5D/20D, PDH/PDL, NQ vs ES), (b) makro/rentowności/DXY/VIX/SMH/CL=F, (c) katalizatory polityczne i wpisy Trumpa/ceł/AI. Nie ogłaszaj odwrócenia trendu tylko na podstawie jednego dnia korekty.",
+      "4. Oceniaj czy sesja 09:30-16:00 NY ma szansę zamknąć się nad otwarciem 09:30 (BULLISH) czy pod otwarciem 09:30 (BEARISH). Łącz: (a) strukturę D1 (EMA20/SMA50/SMA200, RSI14, 5D/20D, PDH/PDL, NQ vs ES), (b) makro/rentowności/DXY/VIX/SMH/CL=F, (c) katalizatory polityczne i wpisy Trumpa/ceł/AI.",
       "5. W sekcji marketEvents określ:",
       "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie. W przeciwnym razie false.",
       '   - sessionClosePL: Dla standardowego dnia roboczego futures NQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL.',
@@ -826,7 +909,11 @@ export async function GET(req: NextRequest) {
       ],
     };
 
-    const rawText = await generateWithRetry(ai, prompt, schema);
+    const { text: rawText, modelUsed } = await generateWithFallback(
+      ai,
+      prompt,
+      schema
+    );
     const analysis = JSON.parse(rawText);
 
     const total =
@@ -842,10 +929,15 @@ export async function GET(req: NextRequest) {
     const isPreWindowPreview =
       !isCron && !isHistorical && !afterPreNy && !existingOfficial;
 
+    const outcome = isHistorical
+      ? await evaluateSessionOutcome(targetKey, analysis.direction)
+      : null;
+
     const payload = {
       updatedAt: new Date().toISOString(),
       dateKey: targetKey,
       preNyTimePL,
+      modelUsed,
       source: isCron
         ? "live_pre_ny_0900"
         : isHistorical
@@ -873,7 +965,7 @@ export async function GET(req: NextRequest) {
       trend,
       markets,
       headlinesCount: headlines.length,
-      outcome: existingOfficial?.outcome ?? null,
+      outcome,
     };
 
     let redisSaved = false;
