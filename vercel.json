@@ -7,6 +7,14 @@
     {
       "path": "/api/bias?cron=1&slot=winter",
       "schedule": "0 14 * * 1-5"
+    },
+    {
+      "path": "/api/bias?cron=1&mode=settle&slot=settle_summer",
+      "schedule": "0 22 * * 1-5"
+    },
+    {
+      "path": "/api/bias?cron=1&mode=settle&slot=settle_winter",
+      "schedule": "0 23 * * 1-5"
     }
   ]
 }
