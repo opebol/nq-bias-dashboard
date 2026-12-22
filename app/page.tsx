@@ -53,6 +53,7 @@ type BiasData = {
   dateKey?: string;
   preNyTimePL?: string;
   source?: string;
+  lockedAfter1500?: boolean;
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
   bullishPercent: number;
   bearishPercent: number;
@@ -67,6 +68,8 @@ type BiasData = {
   headlinesCount: number;
   calendar?: Record<string, CalendarSummary>;
 };
+
+type NullableBias = BiasData | null;
 
 const SYMBOL_LABELS: Record<string, string> = {
   "NQ=F": "Nasdaq 100",
@@ -113,7 +116,7 @@ function fmtPct(v: number | null) {
 
 export default function HomePage() {
   const todayKey = getTodayPL();
-  const [data, setData] = useState<BiasData | null>(null);
+  const [data, setData] = useState<NullableBias>(null);
   const [calendarMap, setCalendarMap] = useState<
     Record<string, CalendarSummary>
   >({});
@@ -166,6 +169,14 @@ export default function HomePage() {
     }
   }
 
+  function goToToday() {
+    const parts = todayKey.split("-").map(Number);
+    setSelectedDate(todayKey);
+    setViewYear(parts[0] || 2026);
+    setViewMonth((parts[1] || 12) - 1);
+    loadBias(todayKey);
+  }
+
   useEffect(() => {
     loadCalendarOnly();
     loadBias(selectedDate);
@@ -195,6 +206,9 @@ export default function HomePage() {
     return arr;
   }, [viewYear]);
 
+  const isViewingToday = selectedDate === todayKey;
+  const isLockedToday = isViewingToday && Boolean(data?.lockedAfter1500);
+
   const directionStyle =
     data?.direction === "BULLISH"
       ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/40"
@@ -212,40 +226,57 @@ export default function HomePage() {
       : "border-amber-500/40 bg-amber-500/15 text-amber-200";
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-10">
+    <main className="mx-auto max-w-6xl px-3 py-6 sm:px-4 sm:py-10">
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">
             NQ Macro Bias Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Auto-aktualizacja: Pn–Pt 09:00 NY (30 min przed otwarciem) • Makro + Trend D1 + Newsy
+            Zapis 09:00 NY (ok. 15:00 PL) • Przed 15:00 maks. 1 sprawdzenie/h • Po 15:00 zamrożone
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!isViewingToday && (
+            <button
+              onClick={goToToday}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+            >
+              Wróć do dzisiaj
+            </button>
+          )}
+
           <button
             onClick={() => setCalendarOpen((v) => !v)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-100 transition hover:border-slate-500"
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-100 transition hover:border-slate-500"
           >
             {calendarOpen ? "Ukryj kalendarz" : `Kalendarz (${selectedDate})`}
           </button>
 
           <button
             onClick={() => loadBias(selectedDate, true)}
-            disabled={loading}
-            title="Przelicza ręcznie (nie nadpisuje zapisu live)"
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={loading || isLockedToday}
+            title={
+              isLockedToday
+                ? "Po 15:00 / zapisie 09:00 NY dane są zamrożone"
+                : "Przelicza ręcznie (nie nadpisuje zapisu live)"
+            }
+            className="rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading ? "Analizuję..." : "Przelicz ręcznie"}
+            {loading
+              ? "Analizuję..."
+              : isLockedToday
+              ? "Zamrożone (15:00)"
+              : "Przelicz ręcznie"}
           </button>
         </div>
       </div>
 
       {calendarOpen && (
-        <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+        <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-3 sm:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 onClick={() => {
                   if (viewMonth === 0) {
@@ -255,12 +286,12 @@ export default function HomePage() {
                     setViewMonth((m) => m - 1);
                   }
                 }}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-sm text-white hover:bg-slate-700"
               >
                 ←
               </button>
 
-              <div className="min-w-[140px] text-center text-base font-semibold text-white">
+              <div className="min-w-[118px] text-center text-sm font-semibold text-white sm:min-w-[140px] sm:text-base">
                 {MONTH_NAMES[viewMonth]} {viewYear}
               </div>
 
@@ -273,17 +304,17 @@ export default function HomePage() {
                     setViewMonth((m) => m + 1);
                   }
                 }}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-sm text-white hover:bg-slate-700"
               >
                 →
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <select
                 value={viewMonth}
                 onChange={(e) => setViewMonth(Number(e.target.value))}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-white"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
               >
                 {MONTH_NAMES.map((name, idx) => (
                   <option key={name} value={idx}>
@@ -295,7 +326,7 @@ export default function HomePage() {
               <select
                 value={viewYear}
                 onChange={(e) => setViewYear(Number(e.target.value))}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-white"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
               >
                 {years.map((y) => (
                   <option key={y} value={y}>
@@ -306,7 +337,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-400">
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-400 sm:gap-2 sm:text-xs">
             {WEEKDAYS.map((w) => (
               <div key={w} className="py-1">
                 {w}
@@ -314,13 +345,13 @@ export default function HomePage() {
             ))}
           </div>
 
-          <div className="mt-2 grid grid-cols-7 gap-2">
+          <div className="mt-1.5 grid grid-cols-7 gap-1 sm:mt-2 sm:gap-2">
             {daysGrid.map((cell, idx) => {
               if (!cell.key || !cell.day) {
                 return (
                   <div
                     key={"empty-" + idx}
-                    className="h-24 rounded-xl bg-transparent"
+                    className="h-16 rounded-lg bg-transparent sm:h-24 sm:rounded-xl"
                   />
                 );
               }
@@ -338,15 +369,16 @@ export default function HomePage() {
                 : "border-slate-800 bg-slate-950/60";
 
               return (
-                <div
+                <button
+                  type="button"
                   key={cell.key}
+                  disabled={isFuture}
                   onClick={() => {
-                    if (isFuture) return;
                     setSelectedDate(cell.key!);
                     loadBias(cell.key!);
                   }}
                   className={
-                    "flex h-24 flex-col justify-between rounded-xl border p-2.5 transition " +
+                    "flex h-16 flex-col justify-between rounded-lg border p-1.5 text-left transition sm:h-24 sm:rounded-xl sm:p-2.5 " +
                     borderColor +
                     (isFuture
                       ? " cursor-not-allowed opacity-35"
@@ -354,28 +386,28 @@ export default function HomePage() {
                     (isSelected ? " ring-2 ring-blue-500" : "")
                   }
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-white">
+                  <div className="flex w-full items-center justify-between gap-0.5">
+                    <span className="text-xs font-bold text-white sm:text-sm">
                       {cell.day}
                     </span>
                     {cell.key === todayKey && (
-                      <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
+                      <span className="hidden rounded bg-blue-500/20 px-1 py-0.5 text-[9px] font-semibold text-blue-300 sm:inline">
                         DZIŚ
                       </span>
                     )}
                   </div>
 
                   {summary ? (
-                    <div className="space-y-0.5 text-[11px] leading-tight">
+                    <div className="space-y-0.5 text-[9px] leading-tight sm:text-[11px]">
                       <div className="flex justify-between font-semibold">
                         <span className="text-emerald-400">
-                          B {summary.bullishPercent}%
+                          {summary.bullishPercent}%
                         </span>
                         <span className="text-rose-400">
-                          S {summary.bearishPercent}%
+                          {summary.bearishPercent}%
                         </span>
                       </div>
-                      <div className="text-slate-300">
+                      <div className="hidden text-slate-300 sm:block">
                         Pewność:{" "}
                         <strong className="text-white">
                           {summary.confidencePercent}%
@@ -383,11 +415,11 @@ export default function HomePage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[11px] text-slate-500">
-                      {isFuture ? "Przyszłość" : "Kliknij, by policzyć"}
+                    <div className="text-[9px] text-slate-500 sm:text-[11px]">
+                      {isFuture ? "—" : "Brak"}
                     </div>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>
@@ -411,7 +443,7 @@ export default function HomePage() {
           {data.marketEvents && (
             <section
               className={
-                "rounded-2xl border p-5 " +
+                "rounded-2xl border p-4 sm:p-5 " +
                 (data.marketEvents.isBankHoliday
                   ? "border-amber-500/50 bg-amber-500/10"
                   : "border-slate-800 bg-slate-900/70")
@@ -443,12 +475,17 @@ export default function HomePage() {
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <div>
                   <div className="text-xs font-semibold uppercase text-slate-400">
-                    Kluczowe newsy makro (CPI / PPI / FOMC / NFP)
+                    Kluczowe newsy makro i godziny (CPI / PPI / FOMC / NFP)
                   </div>
                   {data.marketEvents.majorNews.length > 0 ? (
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-200">
+                    <ul className="mt-2 space-y-1.5 text-sm text-amber-200">
                       {data.marketEvents.majorNews.map((n, i) => (
-                        <li key={i}>{n}</li>
+                        <li
+                          key={i}
+                          className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5"
+                        >
+                          {n}
+                        </li>
                       ))}
                     </ul>
                   ) : (
@@ -470,7 +507,7 @@ export default function HomePage() {
             </section>
           )}
 
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <p className="text-xs uppercase tracking-wider text-slate-400">
@@ -499,6 +536,8 @@ export default function HomePage() {
                               ? " (" + data.preNyTimePL + " PL)"
                               : ""
                           }`
+                        : data.source === "hourly_preview"
+                        ? "PODGLĄD (MAX 1/H)"
                         : data.source === "manual_override"
                         ? "PRZELICZENIE RĘCZNE"
                         : `SYMULACJA 09:00 NY${
@@ -544,7 +583,7 @@ export default function HomePage() {
           </section>
 
           {data.trend ? (
-            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
                   Trend & Struktura (D1 — NQ=F)
