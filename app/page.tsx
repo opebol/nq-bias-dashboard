@@ -8,6 +8,13 @@ type MarketItem = {
   changePercent: number | null;
 };
 
+type MarketEvents = {
+  isBankHoliday: boolean;
+  sessionClosePL: string;
+  majorNews: string[];
+  tradingNote: string;
+};
+
 type CalendarSummary = {
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
   bullishPercent: number;
@@ -18,6 +25,7 @@ type CalendarSummary = {
 type BiasData = {
   updatedAt: string;
   dateKey?: string;
+  source?: string;
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
   bullishPercent: number;
   bearishPercent: number;
@@ -26,6 +34,7 @@ type BiasData = {
   bullishDrivers: string[];
   bearishDrivers: string[];
   invalidation: string;
+  marketEvents?: MarketEvents;
   markets: MarketItem[];
   headlinesCount: number;
   calendar?: Record<string, CalendarSummary>;
@@ -113,7 +122,7 @@ export default function HomePage() {
 
   const daysGrid = useMemo(() => {
     const firstDay = new Date(Date.UTC(viewYear, viewMonth, 1));
-    const startOffset = (firstDay.getUTCDay() + 6) % 7; // Pn = 0
+    const startOffset = (firstDay.getUTCDay() + 6) % 7;
     const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
 
     const cells: { key: string | null; day: number | null }[] = [];
@@ -148,7 +157,7 @@ export default function HomePage() {
             NQ Macro Bias Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Auto-aktualizacja: Pn–Pt 15:00 CET • Kliknij dzień w kalendarzu, aby zobaczyć bias
+            Auto-aktualizacja: Pn–Pt 15:00 CET • Kliknij dzień w kalendarzu, aby zobaczyć bias i newsy
           </p>
         </div>
 
@@ -316,19 +325,81 @@ export default function HomePage() {
 
       {loading && !data ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center text-slate-400">
-          Pobieram dane rynkowe i generuję bias dla NQ...
+          Pobieram dane rynkowe, newsy i generuję bias dla NQ...
         </div>
       ) : null}
 
       {data && (
         <div className="space-y-6">
+          {data.marketEvents && (
+            <section
+              className={
+                "rounded-2xl border p-5 " +
+                (data.marketEvents.isBankHoliday
+                  ? "border-amber-500/50 bg-amber-500/10"
+                  : "border-slate-800 bg-slate-900/70")
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
+                  Newsy, Bank Holiday i Godziny Sesji NQ
+                </h2>
+                <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                  <span
+                    className={
+                      "rounded-full border px-3 py-1 " +
+                      (data.marketEvents.isBankHoliday
+                        ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
+                        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300")
+                    }
+                  >
+                    {data.marketEvents.isBankHoliday
+                      ? "⚠️ BANK HOLIDAY / NIETYPOWA SESJA"
+                      : "Brak Bank Holiday"}
+                  </span>
+                  <span className="rounded-full border border-blue-500/40 bg-blue-500/15 px-3 py-1 text-blue-300">
+                    Zamknięcie: {data.marketEvents.sessionClosePL}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <div>
+                  <div className="text-xs font-semibold uppercase text-slate-400">
+                    Kluczowe newsy makro (CPI / PPI / FOMC / NFP)
+                  </div>
+                  {data.marketEvents.majorNews.length > 0 ? (
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-200">
+                      {data.marketEvents.majorNews.map((n, i) => (
+                        <li key={i}>{n}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-300">
+                      Brak głównych publikacji makroekonomicznych wysokiego ryzyka na ten dzień.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="text-xs font-semibold uppercase text-slate-400">
+                    Wpływ na zmienność / Trading
+                  </div>
+                  <p className="mt-2 text-sm text-slate-200">
+                    {data.marketEvents.tradingNote}
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <p className="text-xs uppercase tracking-wider text-slate-400">
                   Główny Bias NQ {data.dateKey ? "(" + data.dateKey + ")" : ""}
                 </p>
-                <div className="mt-2 flex items-center gap-3">
+                <div className="mt-2 flex flex-wrap items-center gap-3">
                   <span
                     className={
                       "rounded-full border px-4 py-1 text-sm font-semibold " +
@@ -341,6 +412,13 @@ export default function HomePage() {
                     Pewność sygnału:{" "}
                     <strong className="text-white">{data.confidencePercent}%</strong>
                   </span>
+                  {data.source && (
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                      {data.source === "live_1500"
+                        ? "ZAPIS 15:00"
+                        : "SYMULACJA 15:00"}
+                    </span>
+                  )}
                 </div>
               </div>
 
