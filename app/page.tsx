@@ -44,6 +44,8 @@ type SessionOutcome = {
   actualDirection: "UP" | "DOWN" | "FLAT";
   changePercent: number;
   isHit: boolean | null;
+  open0930?: number | null;
+  close1600?: number | null;
 };
 
 type CalendarSummary = {
@@ -59,6 +61,7 @@ type BiasData = {
   updatedAt: string;
   dateKey?: string;
   preNyTimePL?: string;
+  modelUsed?: string;
   source?: string;
   lockedAfter1500?: boolean;
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
@@ -189,8 +192,8 @@ export default function HomePage() {
       }
       setData(json);
 
-      // Zawsze aktualizuj wpis tego dnia w lokalnym kalendarzu
-      if (json.dateKey) {
+      // Do kalendarza wrzucamy wyłącznie wpisy oficjalne (NIE podgląd hourly_preview)
+      if (json.dateKey && json.source !== "hourly_preview") {
         setCalendarMap((prev) => ({
           ...prev,
           ...(json.calendar || {}),
@@ -308,14 +311,14 @@ export default function HomePage() {
       : "border-amber-500/40 bg-amber-500/15 text-amber-200";
 
   return (
-    <main className="mx-auto max-w-6xl px-3 py-6 sm:px-4 sm:py-10">
+    <main className="mx-auto max-w-6xl px-3 py-5 sm:px-4 sm:py-10">
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
+          <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
             NQ Macro Bias Dashboard
           </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Zapis 09:00 NY (ok. 15:00 PL) • Przed 15:00 maks. 1 sprawdzenie/h • Po 15:00 zamrożone
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            Sesja NY 09:30–16:00 • Zapis 09:00 NY • Rozliczenie WR% o 18:00 NY
           </p>
         </div>
 
@@ -384,9 +387,9 @@ export default function HomePage() {
       )}
 
       {calendarOpen && (
-        <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-3 sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 sm:gap-2">
+        <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/80 p-2.5 sm:p-5">
+          <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center justify-between gap-2 sm:justify-start">
               <button
                 type="button"
                 disabled={!canGoPrevMonth}
@@ -399,12 +402,12 @@ export default function HomePage() {
                     setViewMonth((m) => m - 1);
                   }
                 }}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-sm text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 ←
               </button>
 
-              <div className="min-w-[118px] text-center text-sm font-semibold text-white sm:min-w-[140px] sm:text-base">
+              <div className="text-center text-sm font-semibold text-white sm:min-w-[140px] sm:text-base">
                 {MONTH_NAMES[viewMonth]} {viewYear}
               </div>
 
@@ -418,15 +421,15 @@ export default function HomePage() {
                     setViewMonth((m) => m + 1);
                   }
                 }}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-sm text-white hover:bg-slate-700"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700"
               >
                 →
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200">
-                Win Rate:{" "}
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+              <div className="rounded-lg border border-slate-700 bg-slate-950/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200">
+                Win Rate (NY):{" "}
                 <span
                   className={
                     winRateStats.pct === null
@@ -438,37 +441,39 @@ export default function HomePage() {
                 >
                   {winRateStats.pct !== null
                     ? `${winRateStats.pct}% (${winRateStats.hits}/${winRateStats.total})`
-                    : "Brak rozliczonych dni"}
+                    : "Brak rozliczonych"}
                 </span>
               </div>
 
-              <select
-                value={viewMonth}
-                onChange={(e) => setViewMonth(Number(e.target.value))}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
-              >
-                {MONTH_NAMES.map((name, idx) => (
-                  <option key={name} value={idx}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={viewMonth}
+                  onChange={(e) => setViewMonth(Number(e.target.value))}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
+                >
+                  {MONTH_NAMES.map((name, idx) => (
+                    <option key={name} value={idx}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
 
-              <select
-                value={viewYear}
-                onChange={(e) => setViewYear(Number(e.target.value))}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
-              >
-                {years.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
+                <select
+                  value={viewYear}
+                  onChange={(e) => setViewYear(Number(e.target.value))}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
+                >
+                  {years.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-400 sm:gap-2 sm:text-xs">
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold uppercase text-slate-400 sm:gap-2 sm:text-xs">
             {WEEKDAYS.map((w) => (
               <div key={w} className="py-1">
                 {w}
@@ -476,13 +481,13 @@ export default function HomePage() {
             ))}
           </div>
 
-          <div className="mt-1.5 grid grid-cols-7 gap-1 sm:mt-2 sm:gap-2">
+          <div className="mt-1 grid grid-cols-7 gap-1 sm:mt-2 sm:gap-2">
             {daysGrid.map((cell, idx) => {
               if (!cell.key || !cell.day) {
                 return (
                   <div
                     key={"empty-" + idx}
-                    className="h-16 rounded-lg bg-transparent sm:h-24 sm:rounded-xl"
+                    className="h-14 rounded-lg bg-transparent sm:h-24 sm:rounded-xl"
                   />
                 );
               }
@@ -494,10 +499,10 @@ export default function HomePage() {
 
               const borderColor = summary
                 ? summary.direction === "BULLISH"
-                  ? "border-emerald-500/50 bg-emerald-500/10"
+                  ? "border-emerald-500/60 bg-emerald-500/15"
                   : summary.direction === "BEARISH"
-                  ? "border-rose-500/50 bg-rose-500/10"
-                  : "border-amber-500/50 bg-amber-500/10"
+                  ? "border-rose-500/60 bg-rose-500/15"
+                  : "border-amber-500/60 bg-amber-500/15"
                 : "border-slate-800 bg-slate-950/60";
 
               return (
@@ -507,54 +512,49 @@ export default function HomePage() {
                   disabled={isOutOfRange}
                   onClick={() => loadBias(cell.key!, true)}
                   className={
-                    "flex h-16 flex-col justify-between rounded-lg border p-1.5 text-left transition sm:h-24 sm:rounded-xl sm:p-2.5 " +
+                    "flex h-14 flex-col justify-between overflow-hidden rounded-lg border p-1 text-left transition sm:h-24 sm:rounded-xl sm:p-2.5 " +
                     borderColor +
                     (isOutOfRange
-                      ? " cursor-not-allowed opacity-35"
+                      ? " cursor-not-allowed opacity-30"
                       : " cursor-pointer hover:border-blue-400") +
                     (isSelected ? " ring-2 ring-blue-500" : "")
                   }
                 >
-                  <div className="flex w-full items-center justify-between gap-0.5">
-                    <span className="text-xs font-bold text-white sm:text-sm">
+                  <div className="flex w-full items-center justify-between">
+                    <span className="text-[11px] font-bold leading-none text-white sm:text-sm">
                       {cell.day}
                     </span>
-                    <div className="flex items-center gap-1">
-                      {summary?.outcome?.isHit === true && (
-                        <span
-                          title={`Trafiony (${fmtPct(summary.outcome.changePercent)})`}
-                          className="rounded bg-emerald-500/25 px-1 text-[10px] font-bold text-emerald-300"
-                        >
-                          ✓
-                        </span>
-                      )}
-                      {summary?.outcome?.isHit === false && (
-                        <span
-                          title={`Nietrafiony (${fmtPct(summary.outcome.changePercent)})`}
-                          className="rounded bg-rose-500/25 px-1 text-[10px] font-bold text-rose-300"
-                        >
-                          ✗
-                        </span>
-                      )}
-                      {cell.key === todayKey && (
-                        <span className="hidden rounded bg-blue-500/20 px-1 py-0.5 text-[9px] font-semibold text-blue-300 sm:inline">
-                          DZIŚ
-                        </span>
-                      )}
-                    </div>
+                    {summary?.outcome?.isHit === true && (
+                      <span
+                        title={`Trafiony (${fmtPct(summary.outcome.changePercent)})`}
+                        className="rounded bg-emerald-500/30 px-1 text-[10px] font-bold leading-tight text-emerald-200 sm:text-xs"
+                      >
+                        ✓
+                      </span>
+                    )}
+                    {summary?.outcome?.isHit === false && (
+                      <span
+                        title={`Nietrafiony (${fmtPct(summary.outcome.changePercent)})`}
+                        className="rounded bg-rose-500/30 px-1 text-[10px] font-bold leading-tight text-rose-200 sm:text-xs"
+                      >
+                        ✗
+                      </span>
+                    )}
                   </div>
 
                   {summary ? (
-                    <div className="space-y-0.5 text-[9px] leading-tight sm:text-[11px]">
-                      <div className="flex justify-between font-semibold">
-                        <span className="text-emerald-400">
-                          {summary.bullishPercent}%
+                    <div className="w-full space-y-0.5 leading-none">
+                      <div className="flex items-center justify-between text-[9px] font-bold sm:text-[11px]">
+                        <span className="text-emerald-300">
+                          {summary.bullishPercent}
+                          <span className="hidden sm:inline">%</span>
                         </span>
-                        <span className="text-rose-400">
-                          {summary.bearishPercent}%
+                        <span className="text-rose-300">
+                          {summary.bearishPercent}
+                          <span className="hidden sm:inline">%</span>
                         </span>
                       </div>
-                      <div className="hidden text-slate-300 sm:block">
+                      <div className="hidden text-[10px] text-slate-300 sm:block">
                         Pewność:{" "}
                         <strong className="text-white">
                           {summary.confidencePercent}%
@@ -562,8 +562,8 @@ export default function HomePage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[9px] text-slate-500 sm:text-[11px]">
-                      {isOutOfRange ? "—" : "Brak"}
+                    <div className="text-[9px] text-slate-600 sm:text-[11px]">
+                      —
                     </div>
                   )}
                 </button>
@@ -660,7 +660,8 @@ export default function HomePage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-xs uppercase tracking-wider text-slate-400">
-                      Główny Bias NQ {data.dateKey ? "(" + data.dateKey + ")" : ""}
+                      Główny Bias NQ — Sesja NY 09:30–16:00{" "}
+                      {data.dateKey ? "(" + data.dateKey + ")" : ""}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-3">
                       <span
@@ -692,7 +693,10 @@ export default function HomePage() {
                             ? `✓ Trafiony (${fmtPct(data.outcome.changePercent)})`
                             : data.outcome.isHit === false
                             ? `✗ Nietrafiony (${fmtPct(data.outcome.changePercent)})`
-                            : `Wynik sesji: ${fmtPct(data.outcome.changePercent)}`}
+                            : `Sesja NY: ${fmtPct(data.outcome.changePercent)}`}
+                          {data.outcome.open0930 && data.outcome.close1600
+                            ? ` • ${data.outcome.open0930} → ${data.outcome.close1600}`
+                            : ""}
                         </span>
                       )}
                       {data.source && (
@@ -720,7 +724,8 @@ export default function HomePage() {
                       Zapisano: {new Date(data.updatedAt).toLocaleString("pl-PL")}
                     </div>
                     <div className="mt-1">
-                      Przeanalizowane newsy: {data.headlinesCount}
+                      {data.modelUsed ? `Model: ${data.modelUsed} • ` : ""}
+                      Newsy: {data.headlinesCount}
                     </div>
                   </div>
                 </div>
@@ -757,9 +762,9 @@ export default function HomePage() {
                 <div className="mt-3 border-t border-amber-500/20 pt-2.5 text-xs text-amber-100/90">
                   <strong className="text-amber-300">Wniosek: </strong>
                   {data.direction === "BEARISH"
-                    ? `Przewaga podaży (${data.bearishPercent}%), pewność ${data.confidencePercent}%. Dopóki warunek powyżej nie zostanie spełniony, scenariusz spadkowy zostaje w grze.`
+                    ? `Przewaga podaży (${data.bearishPercent}%), pewność ${data.confidencePercent}%. Warunek trafienia: zamknięcie 16:00 NY pod otwarciem 09:30 NY.`
                     : data.direction === "BULLISH"
-                    ? `Przewaga popytu (${data.bullishPercent}%), pewność ${data.confidencePercent}%. Dopóki warunek powyżej nie zostanie spełniony, scenariusz wzrostowy zostaje w grze.`
+                    ? `Przewaga popytu (${data.bullishPercent}%), pewność ${data.confidencePercent}%. Warunek trafienia: zamknięcie 16:00 NY nad otwarciem 09:30 NY.`
                     : `Brak wyraźnej przewagi (pewność ${data.confidencePercent}%). Rynek jest w równowadze — czekaj na wybicie kierunku.`}
                 </div>
               </div>
