@@ -11,7 +11,6 @@ type MarketItem = {
 type BiasData = {
   updatedAt: string;
   dateKey?: string;
-  dates?: string[];
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
   bullishPercent: number;
   bearishPercent: number;
@@ -35,30 +34,32 @@ const SYMBOL_LABELS: Record<string, string> = {
   MSFT: "Microsoft",
 };
 
+function getTodayPL() {
+  return new Date().toLocaleDateString("sv-SE", {
+    timeZone: "Europe/Warsaw",
+  });
+}
+
 export default function HomePage() {
   const [data, setData] = useState<BiasData | null>(null);
-  const [dates, setDates] = useState<string[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string>("");
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayPL());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadBias(date?: string) {
+  async function loadBias(date: string, refresh = false) {
     setLoading(true);
     setError(null);
     try {
-      const url = date ? "/api/bias?date=" + encodeURIComponent(date) : "/api/bias";
-      const res = await fetch(url, { cache: "no-store" });
+      const params = new URLSearchParams({ date });
+      if (refresh) params.set("refresh", "1");
+      const res = await fetch("/api/bias?" + params.toString(), {
+        cache: "no-store",
+      });
       const json = await res.json();
-      if (Array.isArray(json.dates)) {
-        setDates(json.dates);
-      }
       if (!res.ok) {
         throw new Error(json.error || "Nie udało się pobrać biasu.");
       }
       setData(json);
-      if (json.dateKey) {
-        setSelectedDate(json.dateKey);
-      }
     } catch (err: any) {
       setError(err?.message || "Wystąpił błąd połączenia.");
     } finally {
@@ -67,7 +68,7 @@ export default function HomePage() {
   }
 
   useEffect(() => {
-    loadBias();
+    loadBias(selectedDate);
   }, []);
 
   const directionStyle =
@@ -85,34 +86,30 @@ export default function HomePage() {
             NQ Macro Bias Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Główny kierunek i sentyment dla Nasdaq 100 (AI + korelacje + newsy)
+            Auto-aktualizacja: Pn–Pt 15:00 CET • Wybierz dowolny dzień z kalendarza
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <input
+            type="date"
             value={selectedDate}
+            max={getTodayPL()}
             onChange={(e) => {
               const val = e.target.value;
+              if (!val) return;
               setSelectedDate(val);
-              if (val) loadBias(val);
+              loadBias(val);
             }}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-200"
-          >
-            {dates.length === 0 && <option value="">Historia (dzisiaj)</option>}
-            {dates.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-200 [color-scheme:dark]"
+          />
 
           <button
-            onClick={() => loadBias()}
+            onClick={() => loadBias(selectedDate, true)}
             disabled={loading}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading ? "Analizuję rynek..." : "Odśwież analizę"}
+            {loading ? "Analizuję..." : "Odśwież dzień"}
           </button>
         </div>
       </div>
@@ -125,7 +122,7 @@ export default function HomePage() {
 
       {loading && !data ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center text-slate-400">
-          Pobieram dane rynkowe, nagłówki ze świata i proszę Gemini o ocenę biasu dla NQ...
+          Pobieram dane rynkowe i generuję bias dla NQ...
         </div>
       ) : null}
 
@@ -155,7 +152,7 @@ export default function HomePage() {
 
               <div className="text-right text-xs text-slate-400">
                 <div>
-                  Aktualizacja:{" "}
+                  Zapisano:{" "}
                   {new Date(data.updatedAt).toLocaleString("pl-PL")}
                 </div>
                 <div className="mt-1">
