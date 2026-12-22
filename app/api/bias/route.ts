@@ -5,11 +5,15 @@ import { Redis } from "@upstash/redis";
 
 const parser = new Parser();
 
-const hasRedis =
-  !!process.env.UPSTASH_REDIS_REST_URL &&
-  !!process.env.UPSTASH_REDIS_REST_TOKEN;
+const redisUrl =
+  process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
+const redisToken =
+  process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
 
-const redis = hasRedis ? Redis.fromEnv() : null;
+const redis =
+  redisUrl && redisToken
+    ? new Redis({ url: redisUrl, token: redisToken })
+    : null;
 
 const SYMBOLS = [
   "NQ=F",
@@ -680,7 +684,6 @@ export async function GET(req: NextRequest) {
       ? await redis.get("nq_bias:" + targetKey)
       : null;
 
-    // 1. TWARDY LOCK: jeśli oficjalny wpis już istnieje w Redis -> zawsze zwracaj jego (zero nowych aktualizacji)
     if (!isCron && existingOfficial) {
       const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
       return NextResponse.json({
@@ -689,11 +692,12 @@ export async function GET(req: NextRequest) {
         dateKey: targetKey,
         preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
         lockedAfter1500: true,
+        redisSaved: true,
+        redisError: null,
         ...(calendar ? { calendar } : {}),
       });
     }
 
-    // 2. Jeśli cron ma już dzisiejszy wpis oficjalny -> nie nadpisuj
     if (isCron && existingOfficial) {
       return NextResponse.json({
         skipped: true,
@@ -701,7 +705,6 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // 3. Przed 09:00 NY (przed 15:00 PL): zwracaj podgląd 1/h z Redis jeśli istnieje
     if (!isCron && !isHistorical && !afterPreNy && redis) {
       const hourlyPreview: any = await redis.get(
         "nq_bias_hourly_preview:" + targetKey
@@ -713,6 +716,8 @@ export async function GET(req: NextRequest) {
           dateKey: targetKey,
           preNyTimePL,
           lockedAfter1500: false,
+          redisSaved: true,
+          redisError: null,
           ...(calendar ? { calendar } : {}),
         });
       }
@@ -868,24 +873,37 @@ export async function GET(req: NextRequest) {
       trend,
       markets,
       headlinesCount: headlines.length,
-      outcome: null,
+      outcome: existingOfficial?.outcome ?? null,
     };
 
+    let redisSaved = false;
+    let redisError: string | null = null;
+
     if (redis) {
-      if (isPreWindowPreview) {
-        await redis.set("nq_bias_hourly_preview:" + targetKey, payload, {
-          ex: 3600,
-        });
-      } else {
-        await redis.set("nq_bias:" + targetKey, payload);
-        await redis.sadd("nq_bias_dates", targetKey);
+      try {
+        if (isPreWindowPreview) {
+          await redis.set("nq_bias_hourly_preview:" + targetKey, payload, {
+            ex: 3600,
+          });
+        } else {
+          await redis.set("nq_bias:" + targetKey, payload);
+          await redis.sadd("nq_bias_dates", targetKey);
+        }
+        redisSaved = true;
+      } catch (e: any) {
+        redisError = e?.message || "Błąd zapisu do Redis";
+        console.error("Redis write error:", redisError);
       }
+    } else {
+      redisError = "Brak KV_REST_API_URL / KV_REST_API_TOKEN lub UPSTASH_REDIS_REST_*";
     }
 
     const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
     return NextResponse.json({
       ...payload,
       lockedAfter1500: !isPreWindowPreview,
+      redisSaved,
+      redisError,
       ...(calendar ? { calendar } : {}),
     });
   } catch (error: any) {
