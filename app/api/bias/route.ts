@@ -48,6 +48,13 @@ const DEFAULT_MODELS = [
   "gemini-3.1-flash-lite",
 ];
 
+const KNOWN_MACRO_EVENTS: Record<string, string[]> = {
+  "2026-12-09": [
+    "20:00 PL (14:00 ET) — FOMC / Decyzja Fed ws. stóp procentowych",
+  ],
+  "2026-12-10": ["14:30 PL (08:30 ET) — Initial Jobless Claims"],
+};
+
 const NY_TZ = "America/New_York";
 const WARSAW_TZ = "Europe/Warsaw";
 
@@ -175,6 +182,23 @@ function cleanJsonText(raw: string): string {
     .trim();
 }
 
+function mergeMarketEvents(targetKey: string, existingEvents: any) {
+  const knownEvents = KNOWN_MACRO_EVENTS[targetKey] || [];
+  const existingNews: string[] = Array.isArray(existingEvents?.majorNews)
+    ? existingEvents.majorNews
+    : [];
+  const mergedNews = Array.from(new Set([...knownEvents, ...existingNews]));
+
+  return {
+    isBankHoliday: existingEvents?.isBankHoliday ?? false,
+    sessionClosePL: existingEvents?.sessionClosePL || "23:00 (Standardowo)",
+    majorNews: mergedNews,
+    tradingNote:
+      existingEvents?.tradingNote ||
+      "Brak szczególnych ostrzeżeń kalendarzowych.",
+  };
+}
+
 async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
   for (const host of YAHOO_HOSTS) {
     try {
@@ -201,85 +225,121 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
 
 /**
  * Liczy wynik WYŁĄCZNIE dla sesji NY: 09:30 NY (open) -> 16:00 NY (close).
- * Używa świec 30m z Yahoo Finance dla NQ=F.
+ * Najpierw próbuje świece 30m, a jeśli ich brakuje — fallback na 1h.
  */
 async function evaluateSessionOutcome(
   dateKey: string,
   biasDirection: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE"
 ): Promise<NullableOutcome> {
-  try {
-    const startSec = getPreNy0900TimestampUtc(dateKey) - 60 * 60;
-    const endSec = getPreNy0900TimestampUtc(dateKey) + 12 * 60 * 60;
+  const startSec = getPreNy0900TimestampUtc(dateKey) - 60 * 60;
+  const endSec = getPreNy0900TimestampUtc(dateKey) + 12 * 60 * 60;
 
-    const json = await fetchYahooJson(
-      "/v8/finance/chart/" +
-        encodeURIComponent("NQ=F") +
-        "?interval=30m&period1=" +
-        startSec +
-        "&period2=" +
-        endSec
-    );
-    const r = json?.chart?.result?.[0];
-    if (!r) return null;
+  const intervals: ("30m" | "1h")[] = ["30m", "1h"];
 
-    const ts: number[] = r?.timestamp || [];
-    const quote = r?.indicators?.quote?.[0] || {};
-    const opens: (number | null)[] = quote.open || [];
-    const closes: (number | null)[] = quote.close || [];
+  for (const interval of intervals) {
+    try {
+      const json = await fetchYahooJson(
+        "/v8/finance/chart/" +
+          encodeURIComponent("NQ=F") +
+          "?interval=" +
+          interval +
+          "&period1=" +
+          startSec +
+          "&period2=" +
+          endSec
+      );
+      const r = json?.chart?.result?.[0];
+      if (!r) continue;
 
-    let open0930: number | null = null;
-    let close1600: number | null = null;
+      const ts: number[] = r?.timestamp || [];
+      const quote = r?.indicators?.quote?.[0] || {};
+      const opens: (number | null)[] = quote.open || [];
+      const closes: (number | null)[] = quote.close || [];
 
-    for (let i = 0; i < ts.length; i++) {
-      const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
-        timeZone: NY_TZ,
-      });
-      if (dateStr !== dateKey) continue;
+      let open0930: number | null = null;
+      let close1600: number | null = null;
 
-      const hhmm = getNyTimeHHMM(ts[i]);
-      const o = opens[i];
-      const c = closes[i];
+      for (let i = 0; i < ts.length; i++) {
+        const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
+          timeZone: NY_TZ,
+        });
+        if (dateStr !== dateKey) continue;
 
-      if (hhmm === "09:30" && typeof o === "number" && o > 0) {
-        open0930 = Number(o.toFixed(2));
+        const hhmm = getNyTimeHHMM(ts[i]);
+        const o = opens[i];
+        const c = closes[i];
+
+        if (interval === "30m") {
+          if (hhmm === "09:30" && typeof o === "number" && o > 0) {
+            open0930 = Number(o.toFixed(2));
+          }
+          if (hhmm === "15:30" && typeof c === "number" && c > 0) {
+            close1600 = Number(c.toFixed(2));
+          }
+          if (
+            hhmm === "16:00" &&
+            close1600 === null &&
+            typeof o === "number" &&
+            o > 0
+          ) {
+            close1600 = Number(o.toFixed(2));
+          }
+        } else {
+          // Fallback 1h: najbliższe 09:00/09:30 i 15:00/16:00 NY
+          if (
+            (hhmm === "09:30" || hhmm === "09:00") &&
+            open0930 === null &&
+            typeof o === "number" &&
+            o > 0
+          ) {
+            open0930 = Number(o.toFixed(2));
+          }
+          if (
+            (hhmm === "15:00" || hhmm === "15:30") &&
+            typeof c === "number" &&
+            c > 0
+          ) {
+            close1600 = Number(c.toFixed(2));
+          }
+          if (
+            hhmm === "16:00" &&
+            close1600 === null &&
+            typeof o === "number" &&
+            o > 0
+          ) {
+            close1600 = Number(o.toFixed(2));
+          }
+        }
       }
-      // Świeca 15:30-16:00 NY zamyka się dokładnie o 16:00 NY
-      if (hhmm === "15:30" && typeof c === "number" && c > 0) {
-        close1600 = Number(c.toFixed(2));
+
+      if (open0930 !== null && close1600 !== null && open0930 > 0) {
+        const changePercent = Number(
+          (((close1600 - open0930) / open0930) * 100).toFixed(2)
+        );
+        const actualDirection: SessionOutcome["actualDirection"] =
+          close1600 > open0930 ? "UP" : close1600 < open0930 ? "DOWN" : "FLAT";
+
+        let isHit: boolean | null = null;
+        if (biasDirection === "BULLISH") {
+          isHit = close1600 > open0930;
+        } else if (biasDirection === "BEARISH") {
+          isHit = close1600 < open0930;
+        }
+
+        return {
+          actualDirection,
+          changePercent,
+          isHit,
+          open0930,
+          close1600,
+        };
       }
-      // Fallback gdyby brakowało świecy 15:30
-      if (hhmm === "16:00" && close1600 === null && typeof o === "number" && o > 0) {
-        close1600 = Number(o.toFixed(2));
-      }
+    } catch {
+      // Próbuj kolejny interwał
     }
-
-    if (open0930 === null || close1600 === null || open0930 <= 0) {
-      return null;
-    }
-
-    const changePercent = Number(
-      (((close1600 - open0930) / open0930) * 100).toFixed(2)
-    );
-    const actualDirection: SessionOutcome["actualDirection"] =
-      close1600 > open0930 ? "UP" : close1600 < open0930 ? "DOWN" : "FLAT";
-
-    let isHit: boolean | null = null;
-    if (biasDirection === "BULLISH") {
-      isHit = close1600 > open0930;
-    } else if (biasDirection === "BEARISH") {
-      isHit = close1600 < open0930;
-    }
-
-    return {
-      actualDirection,
-      changePercent,
-      isHit,
-      open0930,
-      close1600,
-    };
-  } catch {
-    return null;
   }
+
+  return null;
 }
 
 function calcSMA(values: number[], period: number): number | null {
@@ -508,7 +568,7 @@ async function generateWithFallback(
           msg.includes("404") ||
           msg.includes("NOT_FOUND") ||
           msg.includes("not found");
-        if (isNotFound) break; // Od razu przejdź do kolejnego modelu
+        if (isNotFound) break;
         const isTransient =
           msg.includes("503") ||
           msg.includes("UNAVAILABLE") ||
@@ -621,7 +681,6 @@ async function settlePastOutcomes() {
   const recentDates = dates.sort().reverse().slice(0, 120);
 
   for (const d of recentDates) {
-    // Rozliczaj dni przeszłe oraz dzisiejszy dzień (wywoływane o 18:00 NY)
     if (d > todayKey) continue;
     try {
       const item: any = await redis.get("nq_bias:" + d);
@@ -666,7 +725,6 @@ async function getCalendarSummaries() {
         const item: any = await redis.get("nq_bias:" + d);
         if (item) {
           let outcome: NullableOutcome = item.outcome ?? null;
-          // Dla starych dat (d < todayKey) jeśli nie mają jeszcze outcome 09:30-16:00 NY -> przelicz i zapisz
           if (d < todayKey && (!outcome || typeof outcome.open0930 !== "number")) {
             outcome = await evaluateSessionOutcome(d, item.direction);
             if (outcome) {
@@ -768,9 +826,15 @@ export async function GET(req: NextRequest) {
           });
         }
       }
+
+      const marketEvents = mergeMarketEvents(
+        targetKey,
+        existingOfficial.marketEvents
+      );
       const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
       return NextResponse.json({
         ...existingOfficial,
+        marketEvents,
         outcome,
         dateKey: targetKey,
         preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
@@ -793,9 +857,14 @@ export async function GET(req: NextRequest) {
         "nq_bias_hourly_preview:" + targetKey
       );
       if (hourlyPreview) {
+        const marketEvents = mergeMarketEvents(
+          targetKey,
+          hourlyPreview.marketEvents
+        );
         const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
         return NextResponse.json({
           ...hourlyPreview,
+          marketEvents,
           dateKey: targetKey,
           preNyTimePL,
           lockedAfter1500: false,
@@ -825,6 +894,7 @@ export async function GET(req: NextRequest) {
 
     const ai = new GoogleGenAI({ apiKey });
 
+    const knownEventsForPrompt = KNOWN_MACRO_EVENTS[targetKey] || [];
     const headlinesText = isHistorical
       ? `- Analiza historyczna dla daty ${targetKey} na moment 09:00 czasu NY (ok. ${preNyTimePL} czasu PL, 30 min przed otwarciem sesji NY 09:30-16:00). Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później.`
       : headlines.length
@@ -843,6 +913,9 @@ export async function GET(req: NextRequest) {
       "",
       "Nagłówki / Kontekst (uwzględniaj też politykę, cła, regulacje AI oraz ewentualne wpisy/wystąpienia Donalda Trumpa jako katalizator zmienności, nie jako jedyny fundament):",
       headlinesText,
+      "",
+      "Znane wydarzenia makro dla tej daty (MUSISZ umieścić je w marketEvents.majorNews, jeśli lista nie jest pusta):",
+      knownEventsForPrompt.length ? JSON.stringify(knownEventsForPrompt) : "[]",
       "",
       "Zasady:",
       "1. bullishPercent + bearishPercent MUSI równać się dokładnie 100 (liczby całkowite).",
@@ -933,6 +1006,8 @@ export async function GET(req: NextRequest) {
       ? await evaluateSessionOutcome(targetKey, analysis.direction)
       : null;
 
+    const marketEvents = mergeMarketEvents(targetKey, analysis.marketEvents);
+
     const payload = {
       updatedAt: new Date().toISOString(),
       dateKey: targetKey,
@@ -956,12 +1031,7 @@ export async function GET(req: NextRequest) {
       bullishDrivers: analysis.bullishDrivers || [],
       bearishDrivers: analysis.bearishDrivers || [],
       invalidation: analysis.invalidation,
-      marketEvents: analysis.marketEvents || {
-        isBankHoliday: false,
-        sessionClosePL: "23:00 (Standardowo)",
-        majorNews: [],
-        tradingNote: "Brak szczególnych ostrzeżeń kalendarzowych.",
-      },
+      marketEvents,
       trend,
       markets,
       headlinesCount: headlines.length,
@@ -987,7 +1057,8 @@ export async function GET(req: NextRequest) {
         console.error("Redis write error:", redisError);
       }
     } else {
-      redisError = "Brak KV_REST_API_URL / KV_REST_API_TOKEN lub UPSTASH_REDIS_REST_*";
+      redisError =
+        "Brak KV_REST_API_URL / KV_REST_API_TOKEN lub UPSTASH_REDIS_REST_*";
     }
 
     const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
