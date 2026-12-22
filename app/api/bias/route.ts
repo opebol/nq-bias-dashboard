@@ -28,10 +28,51 @@ const RSS_FEEDS = [
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
+const MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
+
 function getTodayKey() {
   return new Date().toLocaleDateString("sv-SE", {
     timeZone: "Europe/Warsaw",
   });
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithRetry(ai: GoogleGenAI, prompt: string, schema: any) {
+  let lastError: any = null;
+
+  for (const model of MODEL_CANDIDATES) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: schema,
+          },
+        });
+        if (response.text) {
+          return response.text;
+        }
+        throw new Error("Gemini zwróciło pustą odpowiedź.");
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || "");
+        const isOverloaded =
+          msg.includes("503") ||
+          msg.includes("UNAVAILABLE") ||
+          msg.includes("high demand") ||
+          msg.includes("429");
+        if (!isOverloaded) break;
+        await sleep(attempt * 900);
+      }
+    }
+  }
+
+  throw lastError || new Error("Model AI jest chwilowo niedostępny.");
 }
 
 async function getMarketSnapshots(targetDate?: string) {
@@ -39,8 +80,9 @@ async function getMarketSnapshots(targetDate?: string) {
     SYMBOLS.map(async (symbol) => {
       try {
         if (targetDate) {
-          // Pobierz świece dzienne z okolic wybranej historycznej daty
-          const targetTs = Math.floor(new Date(targetDate + "T23:59:59Z").getTime() / 1000);
+          const targetTs = Math.floor(
+            new Date(targetDate + "T23:59:59Z").getTime() / 1000
+          );
           const period1 = targetTs - 10 * 24 * 60 * 60;
           const period2 = targetTs + 24 * 60 * 60;
           const url =
@@ -56,16 +98,25 @@ async function getMarketSnapshots(targetDate?: string) {
           });
           const json = await res.json();
           const result = json?.chart?.result?.[0];
-          const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close || [];
-          const validCloses = closes.filter((c): c is number => typeof c === "number");
+          const closes: (number | null)[] =
+            result?.indicators?.quote?.[0]?.close || [];
+          const validCloses = closes.filter(
+            (c): c is number => typeof c === "number"
+          );
           if (validCloses.length >= 2) {
             const price = Number(validCloses[validCloses.length - 1].toFixed(2));
             const prev = validCloses[validCloses.length - 2];
-            const changePercent = Number((((price - prev) / prev) * 100).toFixed(2));
+            const changePercent = Number(
+              (((price - prev) / prev) * 100).toFixed(2)
+            );
             return { symbol, price, changePercent };
           }
           if (validCloses.length === 1) {
-            return { symbol, price: Number(validCloses[0].toFixed(2)), changePercent: null };
+            return {
+              symbol,
+              price: Number(validCloses[0].toFixed(2)),
+              changePercent: null,
+            };
           }
           return { symbol, price: null, changePercent: null };
         }
@@ -81,7 +132,8 @@ async function getMarketSnapshots(targetDate?: string) {
         const json = await res.json();
         const meta = json?.chart?.result?.[0]?.meta;
         const price = meta?.regularMarketPrice ?? null;
-        const prevClose = meta?.chartPreviousClose ?? meta?.previousClose ?? null;
+        const prevClose =
+          meta?.chartPreviousClose ?? meta?.previousClose ?? null;
         const changePercent =
           price !== null && prevClose
             ? Number((((price - prevClose) / prevClose) * 100).toFixed(2))
@@ -116,8 +168,51 @@ async function getHeadlines() {
   return headlines.slice(0, 20);
 }
 
+async function getCalendarSummaries() {
+  const map: Record<
+    string,
+    {
+      direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
+      bullishPercent: number;
+      bearishPercent: number;
+      confidencePercent: number;
+    }
+  > = {};
+
+  if (!redis) return map;
+
+  const dates = ((await redis.smembers("nq_bias_dates")) || []) as string[];
+  const recentDates = dates.sort().reverse().slice(0, 120);
+
+  await Promise.all(
+    recentDates.map(async (d) => {
+      try {
+        const item: any = await redis.get("nq_bias:" + d);
+        if (item) {
+          map[d] = {
+            direction: item.direction,
+            bullishPercent: item.bullishPercent,
+            bearishPercent: item.bearishPercent,
+            confidencePercent: item.confidencePercent,
+          };
+        }
+      } catch {
+        // Ignoruj pojedynczy wpis
+      }
+    })
+  );
+
+  return map;
+}
+
 export async function GET(req: NextRequest) {
   try {
+    const mode = req.nextUrl.searchParams.get("mode");
+    if (mode === "calendar") {
+      const calendar = await getCalendarSummaries();
+      return NextResponse.json({ calendar });
+    }
+
     const requestedDate = req.nextUrl.searchParams.get("date");
     const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
     const todayKey = getTodayKey();
@@ -127,9 +222,11 @@ export async function GET(req: NextRequest) {
     if (!forceRefresh && redis) {
       const saved = await redis.get("nq_bias:" + targetKey);
       if (saved) {
+        const calendar = await getCalendarSummaries();
         return NextResponse.json({
           ...(saved as object),
           dateKey: targetKey,
+          calendar,
         });
       }
     }
@@ -150,14 +247,18 @@ export async function GET(req: NextRequest) {
     const ai = new GoogleGenAI({ apiKey });
 
     const headlinesText = isHistorical
-      ? "- Analiza historyczna dla daty " + targetKey + " (brak archiwalnych RSS, bazuj na historycznych korelacjach rynkowych i swojej wiedzy o tym dniu)."
+      ? "- Analiza historyczna dla daty " +
+        targetKey +
+        " (brak archiwalnych RSS, bazuj na historycznych korelacjach rynkowych i swojej wiedzy o tym dniu)."
       : headlines.length
       ? headlines.map((h) => "- " + h).join("\n")
       : "- Brak nagłówków RSS (bazuj na korelacjach)";
 
     const prompt = [
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Nasdaq 100 (NQ).",
-      "Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) dla NQ na dzień " + targetKey + ".",
+      "Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) dla NQ na dzień " +
+        targetKey +
+        ".",
       "",
       "Dane rynkowe (Yahoo Finance):",
       JSON.stringify(markets, null, 2),
@@ -173,58 +274,50 @@ export async function GET(req: NextRequest) {
       "5. Pisz krótko, konkretnie, po polsku.",
     ].join("\n");
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash-lite",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            direction: {
-              type: Type.STRING,
-              enum: ["BULLISH", "BEARISH", "NEUTRAL / RANGE"],
-            },
-            bullishPercent: { type: Type.INTEGER },
-            bearishPercent: { type: Type.INTEGER },
-            confidencePercent: { type: Type.INTEGER },
-            worldSummary: { type: Type.STRING },
-            bullishDrivers: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            bearishDrivers: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            invalidation: { type: Type.STRING },
-          },
-          required: [
-            "direction",
-            "bullishPercent",
-            "bearishPercent",
-            "confidencePercent",
-            "worldSummary",
-            "bullishDrivers",
-            "bearishDrivers",
-            "invalidation",
-          ],
+    const schema = {
+      type: Type.OBJECT,
+      properties: {
+        direction: {
+          type: Type.STRING,
+          enum: ["BULLISH", "BEARISH", "NEUTRAL / RANGE"],
         },
+        bullishPercent: { type: Type.INTEGER },
+        bearishPercent: { type: Type.INTEGER },
+        confidencePercent: { type: Type.INTEGER },
+        worldSummary: { type: Type.STRING },
+        bullishDrivers: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+        bearishDrivers: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+        invalidation: { type: Type.STRING },
       },
-    });
+      required: [
+        "direction",
+        "bullishPercent",
+        "bearishPercent",
+        "confidencePercent",
+        "worldSummary",
+        "bullishDrivers",
+        "bearishDrivers",
+        "invalidation",
+      ],
+    };
 
-    const rawText = response.text;
-    if (!rawText) {
-      throw new Error("Gemini zwróciło pustą odpowiedź.");
-    }
-
+    const rawText = await generateWithRetry(ai, prompt, schema);
     const analysis = JSON.parse(rawText);
+
     const total =
       (analysis.bullishPercent ?? 50) + (analysis.bearishPercent ?? 50);
     const bullishPercent =
       total === 100
         ? analysis.bullishPercent
-        : Math.round(((analysis.bullishPercent ?? 50) / Math.max(total, 1)) * 100);
+        : Math.round(
+            ((analysis.bullishPercent ?? 50) / Math.max(total, 1)) * 100
+          );
     const bearishPercent = 100 - bullishPercent;
 
     const payload = {
@@ -250,7 +343,8 @@ export async function GET(req: NextRequest) {
       await redis.sadd("nq_bias_dates", targetKey);
     }
 
-    return NextResponse.json(payload);
+    const calendar = await getCalendarSummaries();
+    return NextResponse.json({ ...payload, calendar });
   } catch (error: any) {
     return NextResponse.json(
       { error: error?.message || "Błąd podczas generowania biasu dla NQ." },
