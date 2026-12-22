@@ -74,6 +74,8 @@ type SessionOutcome = {
   isHit: boolean | null;
 };
 
+type NullableOutcome = SessionOutcome | null;
+
 function isValidDateKey(value: string | null): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
@@ -179,7 +181,7 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
 async function evaluateSessionOutcome(
   dateKey: string,
   biasDirection: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE"
-): Promise<SessionOutcome null |> {
+): Promise<NullableOutcome> {
   try {
     const startSec = getPreNy0900TimestampUtc(dateKey) - 24 * 60 * 60;
     const endSec = getPreNy0900TimestampUtc(dateKey) + 3 * 24 * 60 * 60;
@@ -559,7 +561,7 @@ async function getCalendarSummaries() {
       bearishPercent: number;
       confidencePercent: number;
       source?: string;
-      outcome?: SessionOutcome | null;
+      outcome?: NullableOutcome;
     }
   > = {};
 
@@ -574,7 +576,7 @@ async function getCalendarSummaries() {
       try {
         const item: any = await redis.get("nq_bias:" + d);
         if (item) {
-          let outcome: SessionOutcome | null = item.outcome ?? null;
+          let outcome: NullableOutcome = item.outcome ?? null;
           if (!outcome && d < todayKey) {
             outcome = await evaluateSessionOutcome(d, item.direction);
             if (outcome) {
@@ -645,7 +647,7 @@ export async function GET(req: NextRequest) {
       : null;
 
     if (!isCron && existingOfficial) {
-      let outcome: SessionOutcome | null = existingOfficial.outcome ?? null;
+      let outcome: NullableOutcome = existingOfficial.outcome ?? null;
       if (!outcome && isHistorical && redis) {
         outcome = await evaluateSessionOutcome(
           targetKey,
@@ -851,6 +853,9 @@ export async function GET(req: NextRequest) {
       } else {
         await redis.set("nq_bias:" + targetKey, payload);
         await redis.sadd("nq_bias_dates", targetKey);
+        if (isCron) {
+          await getCalendarSummaries();
+        }
       }
     }
 
