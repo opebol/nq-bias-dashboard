@@ -116,7 +116,7 @@ const MONTH_NAMES = [
   "Grudzień",
 ];
 
-const WEEKDAYS = ["Pn", "Wt", "Śr", "Cz", "Pt", "Sb", "Nd"];
+const WEEKDAYS = ["Pn", "Wt", "Śr", "Cz", "Pt"];
 
 function getTodayPL() {
   return new Date().toLocaleDateString("sv-SE", {
@@ -192,7 +192,6 @@ export default function HomePage() {
       }
       setData(json);
 
-      // Do kalendarza wrzucamy wyłącznie wpisy oficjalne (NIE podgląd hourly_preview)
       if (json.dateKey && json.source !== "hourly_preview") {
         setCalendarMap((prev) => ({
           ...prev,
@@ -223,7 +222,13 @@ export default function HomePage() {
   }
 
   function stepDay(delta: number) {
-    const nextDate = shiftDateKey(selectedDate, delta);
+    let nextDate = shiftDateKey(selectedDate, delta);
+    while (nextDate >= MIN_DATE_KEY && nextDate <= todayKey) {
+      const [y, m, d] = nextDate.split("-").map(Number);
+      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+      if (dow !== 0 && dow !== 6) break;
+      nextDate = shiftDateKey(nextDate, delta);
+    }
     if (nextDate < MIN_DATE_KEY || nextDate > todayKey) return;
     syncCalendarViewToDate(nextDate);
     loadBias(nextDate, calendarOpen);
@@ -249,14 +254,19 @@ export default function HomePage() {
   const winRateStats = useMemo(() => {
     let hits = 0;
     let total = 0;
+    let neutral = 0;
     Object.values(calendarMap).forEach((entry) => {
+      if (entry.direction === "NEUTRAL / RANGE") {
+        neutral += 1;
+        return;
+      }
       if (entry.outcome && typeof entry.outcome.isHit === "boolean") {
         total += 1;
         if (entry.outcome.isHit) hits += 1;
       }
     });
     const pct = total > 0 ? Math.round((hits / total) * 100) : null;
-    return { hits, total, pct };
+    return { hits, total, pct, neutral };
   }, [calendarMap]);
 
   const highImpactNews = useMemo(() => {
@@ -265,17 +275,26 @@ export default function HomePage() {
   }, [data]);
 
   const daysGrid = useMemo(() => {
-    const firstDay = new Date(Date.UTC(viewYear, viewMonth, 1));
-    const startOffset = (firstDay.getUTCDay() + 6) % 7;
     const daysInMonth = new Date(
       Date.UTC(viewYear, viewMonth + 1, 0)
     ).getUTCDate();
 
     const cells: { key: string | null; day: number | null }[] = [];
-    for (let i = 0; i < startOffset; i++) {
-      cells.push({ key: null, day: null });
-    }
+    let firstWeekdayAdded = false;
+
     for (let d = 1; d <= daysInMonth; d++) {
+      const dt = new Date(Date.UTC(viewYear, viewMonth, d));
+      const dow = dt.getUTCDay(); // 0 = Nd, 6 = Sb
+      if (dow === 0 || dow === 6) continue;
+
+      if (!firstWeekdayAdded) {
+        const startOffset = dow - 1; // Pn = 0 .. Pt = 4
+        for (let i = 0; i < startOffset; i++) {
+          cells.push({ key: null, day: null });
+        }
+        firstWeekdayAdded = true;
+      }
+
       const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
       cells.push({ key, day: d });
     }
@@ -328,7 +347,7 @@ export default function HomePage() {
               type="button"
               onClick={() => stepDay(-1)}
               disabled={loading || !canGoPrevDay}
-              title="Poprzedni dzień"
+              title="Poprzedni dzień roboczy"
               className="px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
             >
               ←
@@ -340,7 +359,7 @@ export default function HomePage() {
               type="button"
               onClick={() => stepDay(1)}
               disabled={loading || !canGoNextDay}
-              title="Następny dzień"
+              title="Następny dzień roboczy"
               className="px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
             >
               →
@@ -443,6 +462,11 @@ export default function HomePage() {
                     ? `${winRateStats.pct}% (${winRateStats.hits}/${winRateStats.total})`
                     : "Brak rozliczonych"}
                 </span>
+                {winRateStats.neutral > 0 && (
+                  <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                    • neutral: {winRateStats.neutral}
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -473,7 +497,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold uppercase text-slate-400 sm:gap-2 sm:text-xs">
+          <div className="grid grid-cols-5 gap-1 text-center text-[10px] font-semibold uppercase text-slate-400 sm:gap-2 sm:text-xs">
             {WEEKDAYS.map((w) => (
               <div key={w} className="py-1">
                 {w}
@@ -481,13 +505,13 @@ export default function HomePage() {
             ))}
           </div>
 
-          <div className="mt-1 grid grid-cols-7 gap-1 sm:mt-2 sm:gap-2">
+          <div className="mt-1 grid grid-cols-5 gap-1 sm:mt-2 sm:gap-2">
             {daysGrid.map((cell, idx) => {
               if (!cell.key || !cell.day) {
                 return (
                   <div
                     key={"empty-" + idx}
-                    className="h-14 rounded-lg bg-transparent sm:h-24 sm:rounded-xl"
+                    className="h-16 rounded-lg bg-transparent sm:h-24 sm:rounded-xl"
                   />
                 );
               }
@@ -512,7 +536,7 @@ export default function HomePage() {
                   disabled={isOutOfRange}
                   onClick={() => loadBias(cell.key!, true)}
                   className={
-                    "flex h-14 flex-col justify-between overflow-hidden rounded-lg border p-1 text-left transition sm:h-24 sm:rounded-xl sm:p-2.5 " +
+                    "flex h-16 flex-col justify-between overflow-hidden rounded-lg border p-1.5 text-left transition sm:h-24 sm:rounded-xl sm:p-2.5 " +
                     borderColor +
                     (isOutOfRange
                       ? " cursor-not-allowed opacity-30"
@@ -521,7 +545,7 @@ export default function HomePage() {
                   }
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span className="text-[11px] font-bold leading-none text-white sm:text-sm">
+                    <span className="text-xs font-bold leading-none text-white sm:text-sm">
                       {cell.day}
                     </span>
                     {summary?.outcome?.isHit === true && (
@@ -544,14 +568,12 @@ export default function HomePage() {
 
                   {summary ? (
                     <div className="w-full space-y-0.5 leading-none">
-                      <div className="flex items-center justify-between text-[9px] font-bold sm:text-[11px]">
+                      <div className="flex items-center justify-between text-[10px] font-bold sm:text-[11px]">
                         <span className="text-emerald-300">
-                          {summary.bullishPercent}
-                          <span className="hidden sm:inline">%</span>
+                          {summary.bullishPercent}%
                         </span>
                         <span className="text-rose-300">
-                          {summary.bearishPercent}
-                          <span className="hidden sm:inline">%</span>
+                          {summary.bearishPercent}%
                         </span>
                       </div>
                       <div className="hidden text-[10px] text-slate-300 sm:block">
@@ -562,7 +584,7 @@ export default function HomePage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[9px] text-slate-600 sm:text-[11px]">
+                    <div className="text-[10px] text-slate-600 sm:text-[11px]">
                       —
                     </div>
                   )}
