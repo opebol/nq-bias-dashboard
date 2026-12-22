@@ -17,6 +17,8 @@ const SYMBOLS = [
   "^TNX",
   "DX-Y.NYB",
   "^VIX",
+  "SMH",
+  "CL=F",
   "NVDA",
   "AAPL",
   "MSFT",
@@ -30,6 +32,7 @@ const YAHOO_HOSTS = [
 const RSS_FEEDS = [
   "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
   "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910",
+  "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000114",
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
@@ -367,7 +370,7 @@ async function getTrendContext(
 async function generateWithRetry(ai: GoogleGenAI, prompt: string, schema: any) {
   let lastError: any = null;
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
     try {
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
@@ -390,7 +393,8 @@ async function generateWithRetry(ai: GoogleGenAI, prompt: string, schema: any) {
         msg.includes("high demand") ||
         msg.includes("429");
       if (!isTransient) break;
-      await sleep(attempt * 800);
+      const jitter = Math.floor(Math.random() * 450);
+      await sleep(attempt * 1100 + jitter);
     }
   }
 
@@ -483,7 +487,7 @@ async function getHeadlines() {
     })
   );
 
-  return headlines.slice(0, 20);
+  return headlines.slice(0, 24);
 }
 
 async function getCalendarSummaries() {
@@ -627,24 +631,24 @@ export async function GET(req: NextRequest) {
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Nasdaq 100 (NQ).",
       `Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) oraz sytuację kalendarzowo-sesyjną dla NQ na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
       "",
-      "Dane rynkowe (Yahoo Finance):",
+      "Dane rynkowe (Yahoo Finance, w tym SMH półprzewodniki i CL=F ropa):",
       JSON.stringify(markets, null, 2),
       "",
       "Trend i Struktura D1 (NQ=F oraz siła relatywna vs ES=F):",
       trend ? JSON.stringify(trend, null, 2) : "Brak danych trendu.",
       "",
-      "Nagłówki / Kontekst:",
+      "Nagłówki / Kontekst (uwzględniaj też politykę, cła, regulacje AI oraz ewentualne wpisy/wystąpienia Donalda Trumpa jako katalizator zmienności, nie jako jedyny fundament):",
       headlinesText,
       "",
       "Zasady:",
       "1. bullishPercent + bearishPercent MUSI równać się dokładnie 100 (liczby całkowite).",
       "2. confidencePercent to pewność sygnału (0-100).",
       '3. direction to "BULLISH", "BEARISH" albo "NEUTRAL / RANGE".',
-      "4. MOCNO uwzględniaj strukturę trendu D1: pozycję względem EMA20, SMA50, SMA200, momentum 5D/20D, RSI14 (wykupienie >70 / wyprzedanie <30), relację do wczorajszego PDH/PDL/PDC oraz siłę relatywną NQ vs ES (nqVsEs5d). Nie ogłaszaj odwrócenia trendu tylko na podstawie jednego dnia korekty.",
+      "4. Łącz: (a) strukturę D1 (EMA20/SMA50/SMA200, RSI14, 5D/20D, PDH/PDL, NQ vs ES), (b) makro/rentowności/DXY/VIX/SMH/CL=F, (c) katalizatory polityczne i wpisy Trumpa/ceł/AI. Nie ogłaszaj odwrócenia trendu tylko na podstawie jednego dnia korekty.",
       "5. W sekcji marketEvents określ:",
       "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie. W przeciwnym razie false.",
-      '   - sessionClosePL: Dla standardowego dnia roboczego futures NQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL. NIE wpisuj 22:00 dla zwykłego dnia zimowego.',
-      '   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, itp.). KAŻDY wpis MUSI zawierać godzinę, np. "14:30 PL (08:30 ET) — CPI r/r" albo "20:00 PL (14:00 ET) — FOMC". Jeśli nie ma, zostaw pustą tablicę [].',
+      '   - sessionClosePL: Dla standardowego dnia roboczego futures NQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL.',
+      '   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, ważne decyzje celne/polityczne). KAŻDY wpis MUSI zawierać godzinę, np. "14:30 PL (08:30 ET) — CPI r/r". Jeśli nie ma, zostaw pustą tablicę [].',
       "   - tradingNote: 1 krótkie zdanie o volatility / czy warunki są dobre do tradingu w ten dzień (po polsku).",
       "6. Pisz krótko, konkretnie, po polsku.",
     ].join("\n");
@@ -764,7 +768,8 @@ export async function GET(req: NextRequest) {
     const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
     return NextResponse.json({
       ...payload,
-      lockedAfter1500: existingOfficial?.source === "live_pre_ny_0900" || afterPreNy,
+      lockedAfter1500:
+        existingOfficial?.source === "live_pre_ny_0900" || afterPreNy,
       ...(calendar ? { calendar } : {}),
     });
   } catch (error: any) {
