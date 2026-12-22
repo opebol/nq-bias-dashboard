@@ -15,9 +15,11 @@ const redis =
     ? new Redis({ url: redisUrl, token: redisToken })
     : null;
 
+const PRIMARY_SYMBOL = "MNQ=F";
+
 const SYMBOLS = [
-  "NQ=F",
-  "ES=F",
+  "MNQ=F",
+  "MES=F",
   "^TNX",
   "DX-Y.NYB",
   "^VIX",
@@ -72,7 +74,6 @@ type TrendData = {
   aboveEma20: boolean | null;
   aboveSma50: boolean | null;
   aboveSma200: boolean | null;
-  rsi14: number | null;
   change5d: number | null;
   change20d: number | null;
   pdh: number | null;
@@ -224,7 +225,7 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
 }
 
 /**
- * Liczy wynik WYŁĄCZNIE dla sesji NY: 09:30 NY (open) -> 16:00 NY (close).
+ * Liczy wynik WYŁĄCZNIE dla sesji NY: 09:30 NY (open) -> 16:00 NY (close) na MNQ=F.
  * Najpierw próbuje świece 30m, a jeśli ich brakuje — fallback na 1h.
  */
 async function evaluateSessionOutcome(
@@ -240,7 +241,7 @@ async function evaluateSessionOutcome(
     try {
       const json = await fetchYahooJson(
         "/v8/finance/chart/" +
-          encodeURIComponent("NQ=F") +
+          encodeURIComponent(PRIMARY_SYMBOL) +
           "?interval=" +
           interval +
           "&period1=" +
@@ -285,7 +286,6 @@ async function evaluateSessionOutcome(
             close1600 = Number(o.toFixed(2));
           }
         } else {
-          // Fallback 1h: najbliższe 09:00/09:30 i 15:00/16:00 NY
           if (
             (hhmm === "09:30" || hhmm === "09:00") &&
             open0930 === null &&
@@ -349,6 +349,9 @@ function calcSMA(values: number[], period: number): number | null {
   return Number((sum / period).toFixed(2));
 }
 
+/**
+ * Poprawne EMA z seedem SMA z pierwszych `period` świec (zamiast błędnego seedowania od indeksu 0).
+ */
 function calcEMA(values: number[], period: number): number | null {
   if (values.length < period) return null;
   const k = 2 / (period + 1);
@@ -357,29 +360,6 @@ function calcEMA(values: number[], period: number): number | null {
     ema = values[i] * k + ema * (1 - k);
   }
   return Number(ema.toFixed(2));
-}
-
-function calcRSI(values: number[], period = 14): number | null {
-  if (values.length <= period) return null;
-  let gains = 0;
-  let losses = 0;
-  for (let i = 1; i <= period; i++) {
-    const diff = values[i] - values[i - 1];
-    if (diff >= 0) gains += diff;
-    else losses -= diff;
-  }
-  let avgGain = gains / period;
-  let avgLoss = losses / period;
-  for (let i = period + 1; i < values.length; i++) {
-    const diff = values[i] - values[i - 1];
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-    avgGain = (avgGain * (period - 1) + gain) / period;
-    avgLoss = (avgLoss * (period - 1) + loss) / period;
-  }
-  if (avgLoss === 0) return 100;
-  const rs = avgGain / avgLoss;
-  return Number((100 - 100 / (1 + rs)).toFixed(1));
 }
 
 function calcPctChange(values: number[], daysBack: number): number | null {
@@ -398,7 +378,7 @@ async function fetchDailyHistory(
   const endSec = isHistorical
     ? getPreNy0900TimestampUtc(targetDate)
     : Math.floor(Date.now() / 1000);
-  const startSec = endSec - 320 * 24 * 60 * 60;
+  const startSec = endSec - 420 * 24 * 60 * 60;
 
   const json = await fetchYahooJson(
     "/v8/finance/chart/" +
@@ -437,6 +417,7 @@ async function fetchDailyHistory(
       const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
         timeZone: NY_TZ,
       });
+      // Dla dat historycznych odcinamy dzień docelowy i późniejsze (brak lookahead bias)
       if (isHistorical && dateStr >= targetDate) continue;
       rows.push({ ts: ts[i], dateStr, close: c, high: h, low: l });
     }
@@ -447,54 +428,61 @@ async function fetchDailyHistory(
 async function getTrendContext(
   targetDate: string,
   isHistorical: boolean,
-  liveNqPrice: number | null
+  liveMnqPrice: number | null
 ): Promise<NullableTrend> {
   try {
-    const [nqRows, esRows] = await Promise.all([
-      fetchDailyHistory("NQ=F", targetDate, isHistorical),
-      fetchDailyHistory("ES=F", targetDate, isHistorical),
+    const [mnqRows, mesRows] = await Promise.all([
+      fetchDailyHistory(PRIMARY_SYMBOL, targetDate, isHistorical),
+      fetchDailyHistory("MES=F", targetDate, isHistorical),
     ]);
 
-    if (!nqRows || nqRows.length < 25) return null;
+    if (!mnqRows || mnqRows.length < 25) return null;
 
-    const nqCloses = nqRows.map((r) => r.close);
-    const esCloses = esRows ? esRows.map((r) => r.close) : [];
+    const mnqCloses = mnqRows.map((r) => r.close);
+    const mesCloses = mesRows ? mesRows.map((r) => r.close) : [];
 
+    const lastClosedClose = mnqCloses[mnqCloses.length - 1];
     const currentPrice = Number(
       (
-        (!isHistorical && liveNqPrice !== null
-          ? liveNqPrice
-          : nqCloses[nqCloses.length - 1]) || 0
+        (!isHistorical && liveMnqPrice !== null
+          ? liveMnqPrice
+          : lastClosedClose) || 0
       ).toFixed(2)
     );
 
-    const ema20 = calcEMA(nqCloses, 20);
-    const sma50 = calcSMA(nqCloses, 50);
-    const sma200 = calcSMA(nqCloses, 200);
-    const rsi14 = calcRSI(nqCloses, 14);
-    const change5d = calcPctChange(nqCloses, 5);
-    const change20d = calcPctChange(nqCloses, 20);
-    const esChange5d = esCloses.length > 5 ? calcPctChange(esCloses, 5) : null;
+    const ema20 = calcEMA(mnqCloses, 20);
+    const sma50 = calcSMA(mnqCloses, 50);
+    const sma200 = calcSMA(mnqCloses, 200);
+    const change5d = calcPctChange(mnqCloses, 5);
+    const change20d = calcPctChange(mnqCloses, 20);
+    const esChange5d = mesCloses.length > 5 ? calcPctChange(mesCloses, 5) : null;
     const nqVsEs5d =
       change5d !== null && esChange5d !== null
         ? Number((change5d - esChange5d).toFixed(2))
         : null;
 
-    const lastRow = nqRows[nqRows.length - 1];
-    const prevRow =
-      !isHistorical && lastRow.dateStr === targetDate && nqRows.length >= 2
-        ? nqRows[nqRows.length - 2]
-        : lastRow;
-
-    const pdh = prevRow ? Number(prevRow.high.toFixed(2)) : null;
-    const pdl = prevRow ? Number(prevRow.low.toFixed(2)) : null;
-    const pdc = prevRow ? Number(prevRow.close.toFixed(2)) : null;
-
+    // PDH / PDL wyłączamy dla dni historycznych (zostawiamy tylko dla bieżącego dnia)
+    let pdh: number | null = null;
+    let pdl: number | null = null;
+    let pdc: number | null = null;
     let vsPrevDay: TrendData["vsPrevDay"] = "UNKNOWN";
-    if (pdh !== null && pdl !== null) {
-      if (currentPrice > pdh) vsPrevDay = "ABOVE_PDH";
-      else if (currentPrice < pdl) vsPrevDay = "BELOW_PDL";
-      else vsPrevDay = "INSIDE_RANGE";
+
+    if (!isHistorical) {
+      const lastRow = mnqRows[mnqRows.length - 1];
+      const prevRow =
+        lastRow.dateStr === targetDate && mnqRows.length >= 2
+          ? mnqRows[mnqRows.length - 2]
+          : lastRow;
+
+      pdh = prevRow ? Number(prevRow.high.toFixed(2)) : null;
+      pdl = prevRow ? Number(prevRow.low.toFixed(2)) : null;
+      pdc = prevRow ? Number(prevRow.close.toFixed(2)) : null;
+
+      if (pdh !== null && pdl !== null) {
+        if (currentPrice > pdh) vsPrevDay = "ABOVE_PDH";
+        else if (currentPrice < pdl) vsPrevDay = "BELOW_PDL";
+        else vsPrevDay = "INSIDE_RANGE";
+      }
     }
 
     const aboveEma20 = ema20 !== null ? currentPrice > ema20 : null;
@@ -524,7 +512,6 @@ async function getTrendContext(
       aboveEma20,
       aboveSma50,
       aboveSma200,
-      rsi14,
       change5d,
       change20d,
       pdh,
@@ -888,9 +875,9 @@ export async function GET(req: NextRequest) {
       isHistorical ? Promise.resolve([]) : getHeadlines(),
     ]);
 
-    const liveNqPrice =
-      markets.find((m) => m.symbol === "NQ=F")?.price ?? null;
-    const trend = await getTrendContext(targetKey, isHistorical, liveNqPrice);
+    const liveMnqPrice =
+      markets.find((m) => m.symbol === PRIMARY_SYMBOL)?.price ?? null;
+    const trend = await getTrendContext(targetKey, isHistorical, liveMnqPrice);
 
     const ai = new GoogleGenAI({ apiKey });
 
@@ -902,13 +889,13 @@ export async function GET(req: NextRequest) {
       : "- Brak nagłówków RSS (bazuj na korelacjach i trendzie)";
 
     const prompt = [
-      "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Nasdaq 100 (NQ).",
-      `Oceń GŁÓWNY bias dla SESJI NOWOJORSKIEJ (09:30-16:00 NY) na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
+      "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Micro E-mini Nasdaq 100 (MNQ).",
+      `Oceń GŁÓWNY bias dla SESJI NOWOJORSKIEJ (09:30-16:00 NY) na MNQ na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
       "",
       "Dane rynkowe (Yahoo Finance, w tym SMH półprzewodniki i CL=F ropa):",
       JSON.stringify(markets, null, 2),
       "",
-      "Trend i Struktura D1 (NQ=F oraz siła relatywna vs ES=F):",
+      "Trend i Struktura D1 (MNQ=F oraz siła relatywna vs MES=F):",
       trend ? JSON.stringify(trend, null, 2) : "Brak danych trendu.",
       "",
       "Nagłówki / Kontekst (uwzględniaj też politykę, cła, regulacje AI oraz ewentualne wpisy/wystąpienia Donalda Trumpa jako katalizator zmienności, nie jako jedyny fundament):",
@@ -921,11 +908,11 @@ export async function GET(req: NextRequest) {
       "1. bullishPercent + bearishPercent MUSI równać się dokładnie 100 (liczby całkowite).",
       "2. confidencePercent to pewność sygnału (0-100).",
       '3. direction to "BULLISH", "BEARISH" albo "NEUTRAL / RANGE".',
-      "4. Oceniaj czy sesja 09:30-16:00 NY ma szansę zamknąć się nad otwarciem 09:30 (BULLISH) czy pod otwarciem 09:30 (BEARISH). Łącz: (a) strukturę D1 (EMA20/SMA50/SMA200, RSI14, 5D/20D, PDH/PDL, NQ vs ES), (b) makro/rentowności/DXY/VIX/SMH/CL=F, (c) katalizatory polityczne i wpisy Trumpa/ceł/AI.",
+      "4. Oceniaj czy sesja 09:30-16:00 NY na MNQ ma szansę zamknąć się nad otwarciem 09:30 (BULLISH) czy pod otwarciem 09:30 (BEARISH). Łącz: (a) strukturę D1 (EMA20/SMA50/SMA200, 5D/20D, MNQ vs MES), (b) makro/rentowności/DXY/VIX/SMH/CL=F, (c) katalizatory polityczne i wpisy Trumpa/ceł/AI.",
       "5. W sekcji marketEvents określ:",
       "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie. W przeciwnym razie false.",
-      '   - sessionClosePL: Dla standardowego dnia roboczego futures NQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL.',
-      '   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, ważne decyzje celne/polityczne). KAŻDY wpis MUSI zawierać godzinę, np. "14:30 PL (08:30 ET) — CPI r/r". Jeśli nie ma, zostaw pustą tablicę [].',
+      '   - sessionClosePL: Dla standardowego dnia roboczego futures MNQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL.',
+      '   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/MNQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, ważne decyzje celne/polityczne). KAŻDY wpis MUSI zawierać godzinę, np. "14:30 PL (08:30 ET) — CPI r/r". Jeśli nie ma, zostaw pustą tablicę [].',
       "   - tradingNote: 1 krótkie zdanie o volatility / czy warunki są dobre do tradingu w ten dzień (po polsku).",
       "6. Pisz krótko, konkretnie, po polsku.",
     ].join("\n");
@@ -1071,7 +1058,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (error: any) {
     return NextResponse.json(
-      { error: error?.message || "Błąd podczas generowania biasu dla NQ." },
+      { error: error?.message || "Błąd podczas generowania biasu dla MNQ." },
       { status: 500 }
     );
   }
