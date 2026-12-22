@@ -680,19 +680,28 @@ export async function GET(req: NextRequest) {
       ? await redis.get("nq_bias:" + targetKey)
       : null;
 
+    // 1. TWARDY LOCK: jeśli oficjalny wpis już istnieje w Redis -> zawsze zwracaj jego (zero nowych aktualizacji)
     if (!isCron && existingOfficial) {
-      const isOfficialSaved = existingOfficial.source === "live_pre_ny_0900";
       const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
       return NextResponse.json({
         ...existingOfficial,
         outcome: existingOfficial.outcome ?? null,
         dateKey: targetKey,
         preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
-        lockedAfter1500: isOfficialSaved || afterPreNy,
+        lockedAfter1500: true,
         ...(calendar ? { calendar } : {}),
       });
     }
 
+    // 2. Jeśli cron ma już dzisiejszy wpis oficjalny -> nie nadpisuj
+    if (isCron && existingOfficial) {
+      return NextResponse.json({
+        skipped: true,
+        reason: `Wpis oficjalny dla ${targetKey} już istnieje.`,
+      });
+    }
+
+    // 3. Przed 09:00 NY (przed 15:00 PL): zwracaj podgląd 1/h z Redis jeśli istnieje
     if (!isCron && !isHistorical && !afterPreNy && redis) {
       const hourlyPreview: any = await redis.get(
         "nq_bias_hourly_preview:" + targetKey
@@ -859,7 +868,7 @@ export async function GET(req: NextRequest) {
       trend,
       markets,
       headlinesCount: headlines.length,
-      outcome: existingOfficial?.outcome ?? null,
+      outcome: null,
     };
 
     if (redis) {
@@ -876,8 +885,7 @@ export async function GET(req: NextRequest) {
     const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
     return NextResponse.json({
       ...payload,
-      lockedAfter1500:
-        existingOfficial?.source === "live_pre_ny_0900" || afterPreNy,
+      lockedAfter1500: !isPreWindowPreview,
       ...(calendar ? { calendar } : {}),
     });
   } catch (error: any) {
