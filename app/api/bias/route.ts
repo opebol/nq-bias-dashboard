@@ -86,6 +86,23 @@ type TrendData = {
 
 type NullableTrend = TrendData | null;
 
+type OvernightData = {
+  open1800: number | null;
+  price0900: number | null;
+  changePercent: number | null;
+  extendedMove: boolean;
+  biasHint: "BULLISH" | "BEARISH" | "FLAT" | "UNKNOWN";
+};
+
+type QuantitativeScore = {
+  rawScore: number;
+  maxScore: number;
+  baseBullishPercent: number;
+  baseBearishPercent: number;
+  baseDirection: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
+  breakdown: string[];
+};
+
 type SessionOutcome = {
   actualDirection: "UP" | "DOWN" | "FLAT";
   changePercent: number;
@@ -225,6 +242,183 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
 }
 
 /**
+ * Pobiera ruch overnight na MNQ=F (18:00 NY poprzedniego dnia -> 09:00 NY targetDate).
+ */
+async function getOvernightContext(targetDate: string): Promise<OvernightData> {
+  const endSec = getPreNy0900TimestampUtc(targetDate);
+  const startSec = endSec - 16 * 60 * 60; // 18:00 NY poprzedniego dnia + mały zapas
+
+  try {
+    const json = await fetchYahooJson(
+      "/v8/finance/chart/" +
+        encodeURIComponent(PRIMARY_SYMBOL) +
+        "?interval=30m&period1=" +
+        startSec +
+        "&period2=" +
+        (endSec + 1800)
+    );
+    const r = json?.chart?.result?.[0];
+    const ts: number[] = r?.timestamp || [];
+    const quote = r?.indicators?.quote?.[0] || {};
+    const opens: (number | null)[] = quote.open || [];
+    const closes: (number | null)[] = quote.close || [];
+
+    let open1800: number | null = null;
+    let price0900: number | null = null;
+
+    for (let i = 0; i < ts.length; i++) {
+      const o = opens[i];
+      const c = closes[i];
+      if (open1800 === null && typeof o === "number" && o > 0) {
+        open1800 = Number(o.toFixed(2));
+      }
+      if (typeof c === "number" && c > 0 && ts[i] <= endSec) {
+        price0900 = Number(c.toFixed(2));
+      }
+    }
+
+    if (open1800 !== null && price0900 !== null && open1800 > 0) {
+      const changePercent = Number(
+        (((price0900 - open1800) / open1800) * 100).toFixed(2)
+      );
+      const extendedMove = Math.abs(changePercent) >= 1.2;
+      const biasHint: OvernightData["biasHint"] =
+        changePercent > 0.15
+          ? "BULLISH"
+          : changePercent < -0.15
+          ? "BEARISH"
+          : "FLAT";
+      return { open1800, price0900, changePercent, extendedMove, biasHint };
+    }
+  } catch {
+    // ignoruj
+  }
+
+  return {
+    open1800: null,
+    price0900: null,
+    changePercent: null,
+    extendedMove: false,
+    biasHint: "UNKNOWN",
+  };
+}
+
+/**
+ * Jawny scoring wagowy przed wysłaniem do LLM (kotwica dla bullishPercent / bearishPercent).
+ */
+function computeQuantitativeBias(
+  trend: NullableTrend,
+  markets: { symbol: string; price: number | null; changePercent: number | null }[],
+  overnight: OvernightData
+): QuantitativeScore {
+  let rawScore = 0;
+  let maxScore = 0;
+  const breakdown: string[] = [];
+
+  if (trend) {
+    if (trend.aboveEma20 !== null) {
+      maxScore += 1;
+      rawScore += trend.aboveEma20 ? 1 : -1;
+      breakdown.push(`EMA20: ${trend.aboveEma20 ? "+1" : "-1"}`);
+    }
+    if (trend.aboveSma50 !== null) {
+      maxScore += 1;
+      rawScore += trend.aboveSma50 ? 1 : -1;
+      breakdown.push(`SMA50: ${trend.aboveSma50 ? "+1" : "-1"}`);
+    }
+    if (trend.aboveSma200 !== null) {
+      maxScore += 1;
+      rawScore += trend.aboveSma200 ? 1 : -1;
+      breakdown.push(`SMA200: ${trend.aboveSma200 ? "+1" : "-1"}`);
+    }
+    if (trend.change5d !== null) {
+      maxScore += 1;
+      rawScore += trend.change5d > 0 ? 1 : trend.change5d < 0 ? -1 : 0;
+      breakdown.push(`Momentum 5D: ${trend.change5d > 0 ? "+1" : "-1"}`);
+    }
+    if (trend.nqVsEs5d !== null) {
+      maxScore += 1;
+      rawScore += trend.nqVsEs5d > 0 ? 1 : trend.nqVsEs5d < 0 ? -1 : 0;
+      breakdown.push(`MNQ vs MES (5D): ${trend.nqVsEs5d > 0 ? "+1" : "-1"}`);
+    }
+  }
+
+  const getChg = (sym: string) =>
+    markets.find((m) => m.symbol === sym)?.changePercent ?? null;
+
+  const tnx = getChg("^TNX");
+  if (tnx !== null) {
+    maxScore += 1;
+    const pts = tnx < -0.2 ? 1 : tnx > 0.2 ? -1 : 0;
+    rawScore += pts;
+    breakdown.push(`^TNX (${tnx}%): ${pts > 0 ? "+1" : pts < 0 ? "-1" : "0"}`);
+  }
+
+  const dxy = getChg("DX-Y.NYB");
+  if (dxy !== null) {
+    maxScore += 1;
+    const pts = dxy < -0.15 ? 1 : dxy > 0.15 ? -1 : 0;
+    rawScore += pts;
+    breakdown.push(`DXY (${dxy}%): ${pts > 0 ? "+1" : pts < 0 ? "-1" : "0"}`);
+  }
+
+  const vix = getChg("^VIX");
+  if (vix !== null) {
+    maxScore += 1;
+    const pts = vix < -1.0 ? 1 : vix > 1.0 ? -1 : 0;
+    rawScore += pts;
+    breakdown.push(`VIX (${vix}%): ${pts > 0 ? "+1" : pts < 0 ? "-1" : "0"}`);
+  }
+
+  const smh = getChg("SMH");
+  if (smh !== null) {
+    maxScore += 1;
+    const pts = smh > 0.3 ? 1 : smh < -0.3 ? -1 : 0;
+    rawScore += pts;
+    breakdown.push(`SMH (${smh}%): ${pts > 0 ? "+1" : pts < 0 ? "-1" : "0"}`);
+  }
+
+  if (overnight.changePercent !== null) {
+    maxScore += 1;
+    const pts =
+      overnight.biasHint === "BULLISH"
+        ? 1
+        : overnight.biasHint === "BEARISH"
+        ? -1
+        : 0;
+    rawScore += pts;
+    breakdown.push(
+      `Overnight (${overnight.changePercent}%): ${
+        pts > 0 ? "+1" : pts < 0 ? "-1" : "0"
+      }${overnight.extendedMove ? " [EXTENDED - ryzyko pullbacku]" : ""}`
+    );
+  }
+
+  const ratio = maxScore > 0 ? rawScore / maxScore : 0; // -1..+1
+  const baseBullishPercent = Math.max(
+    15,
+    Math.min(85, Math.round(50 + ratio * 30))
+  );
+  const baseBearishPercent = 100 - baseBullishPercent;
+
+  const baseDirection: QuantitativeScore["baseDirection"] =
+    baseBullishPercent >= 56
+      ? "BULLISH"
+      : baseBullishPercent <= 44
+      ? "BEARISH"
+      : "NEUTRAL / RANGE";
+
+  return {
+    rawScore,
+    maxScore,
+    baseBullishPercent,
+    baseBearishPercent,
+    baseDirection,
+    breakdown,
+  };
+}
+
+/**
  * Liczy wynik WYŁĄCZNIE dla sesji NY: 09:30 NY (open) -> 16:00 NY (close) na MNQ=F.
  * Najpierw próbuje świece 30m, a jeśli ich brakuje — fallback na 1h.
  */
@@ -349,9 +543,6 @@ function calcSMA(values: number[], period: number): number | null {
   return Number((sum / period).toFixed(2));
 }
 
-/**
- * Poprawne EMA z seedem SMA z pierwszych `period` świec (zamiast błędnego seedowania od indeksu 0).
- */
 function calcEMA(values: number[], period: number): number | null {
   if (values.length < period) return null;
   const k = 2 / (period + 1);
@@ -417,7 +608,6 @@ async function fetchDailyHistory(
       const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
         timeZone: NY_TZ,
       });
-      // Dla dat historycznych odcinamy dzień docelowy i późniejsze (brak lookahead bias)
       if (isHistorical && dateStr >= targetDate) continue;
       rows.push({ ts: ts[i], dateStr, close: c, high: h, low: l });
     }
@@ -461,7 +651,6 @@ async function getTrendContext(
         ? Number((change5d - esChange5d).toFixed(2))
         : null;
 
-    // PDH / PDL wyłączamy dla dni historycznych (zostawiamy tylko dla bieżącego dnia)
     let pdh: number | null = null;
     let pdl: number | null = null;
     let pdc: number | null = null;
@@ -870,14 +1059,16 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const [markets, headlines] = await Promise.all([
+    const [markets, headlines, overnight] = await Promise.all([
       getMarketSnapshots(isHistorical ? targetKey : undefined),
       isHistorical ? Promise.resolve([]) : getHeadlines(),
+      getOvernightContext(targetKey),
     ]);
 
     const liveMnqPrice =
       markets.find((m) => m.symbol === PRIMARY_SYMBOL)?.price ?? null;
     const trend = await getTrendContext(targetKey, isHistorical, liveMnqPrice);
+    const scoring = computeQuantitativeBias(trend, markets, overnight);
 
     const ai = new GoogleGenAI({ apiKey });
 
@@ -892,6 +1083,12 @@ export async function GET(req: NextRequest) {
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Micro E-mini Nasdaq 100 (MNQ).",
       `Oceń GŁÓWNY bias dla SESJI NOWOJORSKIEJ (09:30-16:00 NY) na MNQ na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
       "",
+      "BAZOWY SCORING ILOŚCIOWY (KOTWICA — nie odchodź od niego o więcej niż ±15% bez silnego powodu w newsach):",
+      JSON.stringify(scoring, null, 2),
+      "",
+      "Kontekst Overnight MNQ (18:00 -> 09:00 NY):",
+      JSON.stringify(overnight, null, 2),
+      "",
       "Dane rynkowe (Yahoo Finance, w tym SMH półprzewodniki i CL=F ropa):",
       JSON.stringify(markets, null, 2),
       "",
@@ -905,16 +1102,15 @@ export async function GET(req: NextRequest) {
       knownEventsForPrompt.length ? JSON.stringify(knownEventsForPrompt) : "[]",
       "",
       "Zasady:",
-      "1. bullishPercent + bearishPercent MUSI równać się dokładnie 100 (liczby całkowite).",
-      "2. confidencePercent to pewność sygnału (0-100).",
+      `1. Użyj baseBullishPercent (${scoring.baseBullishPercent}%) jako punktu wyjścia. Możesz skorygować go maksymalnie o ±15 punktów procentowych na podstawie newsów i kontekstu makro. bullishPercent + bearishPercent MUSI równać się dokładnie 100.`,
+      "2. confidencePercent to pewność sygnału (0-100). Jeśli w dniu są newsy HIGH IMPACT (FOMC/CPI/NFP) albo overnight.extendedMove === true, obniż pewność.",
       '3. direction to "BULLISH", "BEARISH" albo "NEUTRAL / RANGE".',
-      "4. Oceniaj czy sesja 09:30-16:00 NY na MNQ ma szansę zamknąć się nad otwarciem 09:30 (BULLISH) czy pod otwarciem 09:30 (BEARISH). Łącz: (a) strukturę D1 (EMA20/SMA50/SMA200, 5D/20D, MNQ vs MES), (b) makro/rentowności/DXY/VIX/SMH/CL=F, (c) katalizatory polityczne i wpisy Trumpa/ceł/AI.",
-      "5. W sekcji marketEvents określ:",
+      "4. W sekcji marketEvents określ:",
       "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie. W przeciwnym razie false.",
       '   - sessionClosePL: Dla standardowego dnia roboczego futures MNQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL.',
       '   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/MNQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, ważne decyzje celne/polityczne). KAŻDY wpis MUSI zawierać godzinę, np. "14:30 PL (08:30 ET) — CPI r/r". Jeśli nie ma, zostaw pustą tablicę [].',
       "   - tradingNote: 1 krótkie zdanie o volatility / czy warunki są dobre do tradingu w ten dzień (po polsku).",
-      "6. Pisz krótko, konkretnie, po polsku.",
+      "5. Pisz krótko, konkretnie, po polsku.",
     ].join("\n");
 
     const schema = {
@@ -1020,6 +1216,8 @@ export async function GET(req: NextRequest) {
       invalidation: analysis.invalidation,
       marketEvents,
       trend,
+      overnight,
+      scoring,
       markets,
       headlinesCount: headlines.length,
       outcome,
