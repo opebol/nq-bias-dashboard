@@ -22,6 +22,11 @@ const SYMBOLS = [
   "MSFT",
 ];
 
+const YAHOO_HOSTS = [
+  "https://query1.finance.yahoo.com",
+  "https://query2.finance.yahoo.com",
+];
+
 const RSS_FEEDS = [
   "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
   "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910",
@@ -131,6 +136,30 @@ function cleanJsonText(raw: string): string {
     .trim();
 }
 
+async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
+  for (const host of YAHOO_HOSTS) {
+    try {
+      const res = await fetch(host + pathAndQuery, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      if (json?.chart?.result?.[0]) {
+        return json;
+      }
+    } catch {
+      // Próbuj kolejny host
+    }
+  }
+  return null;
+}
+
 function calcSMA(values: number[], period: number): number | null {
   if (values.length < period) return null;
   const slice = values.slice(values.length - period);
@@ -141,8 +170,7 @@ function calcSMA(values: number[], period: number): number | null {
 function calcEMA(values: number[], period: number): number | null {
   if (values.length < period) return null;
   const k = 2 / (period + 1);
-  let ema =
-    values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  let ema = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
   for (let i = period; i < values.length; i++) {
     ema = values[i] * k + ema * (1 - k);
   }
@@ -180,44 +208,53 @@ function calcPctChange(values: number[], daysBack: number): number | null {
   return Number((((latest - prev) / prev) * 100).toFixed(2));
 }
 
-async function fetchDailyHistory(symbol: string, targetDate: string, isHistorical: boolean) {
+async function fetchDailyHistory(
+  symbol: string,
+  targetDate: string,
+  isHistorical: boolean
+) {
   const endSec = isHistorical
     ? getPreNy0900TimestampUtc(targetDate)
     : Math.floor(Date.now() / 1000);
-  const startSec = endSec - 320 * 24 * 60 * 60; // ~1 rok, żeby wystarczyło na SMA200
+  const startSec = endSec - 320 * 24 * 60 * 60;
 
-  const url =
-    "[https://query1.finance.yahoo.com/v8/finance/chart/](https://query1.finance.yahoo.com/v8/finance/chart/)" +
-    encodeURIComponent(symbol) +
-    "?interval=1d&period1=" +
-    startSec +
-    "&period2=" +
-    endSec;
-
-  const res = await fetch(url, {
-    headers: { "User-Agent": "Mozilla/5.0" },
-    cache: "no-store",
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) return null;
-  const json = await res.json();
+  const json = await fetchYahooJson(
+    "/v8/finance/chart/" +
+      encodeURIComponent(symbol) +
+      "?interval=1d&period1=" +
+      startSec +
+      "&period2=" +
+      endSec
+  );
   const r = json?.chart?.result?.[0];
+  if (!r) return null;
+
   const ts: number[] = r?.timestamp || [];
   const quote = r?.indicators?.quote?.[0] || {};
   const closes: (number | null)[] = quote.close || [];
   const highs: (number | null)[] = quote.high || [];
   const lows: (number | null)[] = quote.low || [];
 
-  const rows: { ts: number; dateStr: string; close: number; high: number; low: number }[] = [];
+  const rows: {
+    ts: number;
+    dateStr: string;
+    close: number;
+    high: number;
+    low: number;
+  }[] = [];
+
   for (let i = 0; i < ts.length; i++) {
     const c = closes[i];
     const h = highs[i];
     const l = lows[i];
-    if (typeof c === "number" && typeof h === "number" && typeof l === "number") {
+    if (
+      typeof c === "number" &&
+      typeof h === "number" &&
+      typeof l === "number"
+    ) {
       const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
         timeZone: NY_TZ,
       });
-      // Nie bierz świecy z samego targetDate w trybie historycznym (anti-lookahead)
       if (isHistorical && dateStr >= targetDate) continue;
       rows.push({ ts: ts[i], dateStr, close: c, high: h, low: l });
     }
@@ -229,7 +266,7 @@ async function getTrendContext(
   targetDate: string,
   isHistorical: boolean,
   liveNqPrice: number | null
-): Promise<TrendData | null> {
+): Promise<TrendData null |> {
   try {
     const [nqRows, esRows] = await Promise.all([
       fetchDailyHistory("NQ=F", targetDate, isHistorical),
@@ -241,9 +278,12 @@ async function getTrendContext(
     const nqCloses = nqRows.map((r) => r.close);
     const esCloses = esRows ? esRows.map((r) => r.close) : [];
 
-    // W trybie live bierzemy bieżącą cenę z meta jeśli jest, inaczej ostatnie close
     const currentPrice = Number(
-      ((!isHistorical && liveNqPrice !== null ? liveNqPrice : nqCloses[nqCloses.length - 1]) || 0).toFixed(2)
+      (
+        (!isHistorical && liveNqPrice !== null
+          ? liveNqPrice
+          : nqCloses[nqCloses.length - 1]) || 0
+      ).toFixed(2)
     );
 
     const ema20 = calcEMA(nqCloses, 20);
@@ -258,7 +298,6 @@ async function getTrendContext(
         ? Number((change5d - esChange5d).toFixed(2))
         : null;
 
-    // Poprzednia zakończona sesja (PDH / PDL / PDC)
     const lastRow = nqRows[nqRows.length - 1];
     const prevRow =
       !isHistorical && lastRow.dateStr === targetDate && nqRows.length >= 2
@@ -361,20 +400,14 @@ async function getMarketSnapshots(targetDate?: string) {
           const targetPreNy = getPreNy0900TimestampUtc(targetDate);
           const period1 = targetPreNy - 3 * 24 * 60 * 60;
           const period2 = targetPreNy + 6 * 60 * 60;
-          const url =
-            "[https://query1.finance.yahoo.com/v8/finance/chart/](https://query1.finance.yahoo.com/v8/finance/chart/)" +
-            encodeURIComponent(symbol) +
-            "?interval=1h&period1=" +
-            period1 +
-            "&period2=" +
-            period2;
-          const res = await fetch(url, {
-            headers: { "User-Agent": "Mozilla/5.0" },
-            cache: "no-store",
-            signal: AbortSignal.timeout(8000),
-          });
-          if (!res.ok) return { symbol, price: null, changePercent: null };
-          const json = await res.json();
+          const json = await fetchYahooJson(
+            "/v8/finance/chart/" +
+              encodeURIComponent(symbol) +
+              "?interval=1h&period1=" +
+              period1 +
+              "&period2=" +
+              period2
+          );
           const r = json?.chart?.result?.[0];
           const ts: number[] = r?.timestamp || [];
           const closes: (number | null)[] =
@@ -405,17 +438,11 @@ async function getMarketSnapshots(targetDate?: string) {
           return { symbol, price: null, changePercent: null };
         }
 
-        const url =
-          "[https://query1.finance.yahoo.com/v8/finance/chart/](https://query1.finance.yahoo.com/v8/finance/chart/)" +
-          encodeURIComponent(symbol) +
-          "?interval=1d&range=2d";
-        const res = await fetch(url, {
-          headers: { "User-Agent": "Mozilla/5.0" },
-          cache: "no-store",
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!res.ok) return { symbol, price: null, changePercent: null };
-        const json = await res.json();
+        const json = await fetchYahooJson(
+          "/v8/finance/chart/" +
+            encodeURIComponent(symbol) +
+            "?interval=1d&range=2d"
+        );
         const meta = json?.chart?.result?.[0]?.meta;
         const price = meta?.regularMarketPrice ?? null;
         const prevClose =
@@ -591,7 +618,7 @@ export async function GET(req: NextRequest) {
       "4. MOCNO uwzględniaj strukturę trendu D1: pozycję względem EMA20, SMA50, SMA200, momentum 5D/20D, RSI14 (wykupienie >70 / wyprzedanie <30), relację do wczorajszego PDH/PDL/PDC oraz siłę relatywną NQ vs ES (nqVsEs5d). Nie ogłaszaj odwrócenia trendu tylko na podstawie jednego dnia korekty.",
       "5. W sekcji marketEvents określ:",
       "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie. W przeciwnym razie false.",
-      "   - sessionClosePL: dokładna godzina zamknięcia regularnej/futures sesji NQ w CZASIE POLSKIM (uwzględniając zmianę czasu USA vs Polska).",
+      '   - sessionClosePL: Dla standardowego dnia roboczego futures NQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL. NIE wpisuj 22:00 dla zwykłego dnia zimowego.',
       "   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, itp.). Jeśli nie ma, zostaw pustą tablicę [].",
       "   - tradingNote: 1 krótkie zdanie o volatility / czy warunki są dobre do tradingu w ten dzień (po polsku).",
       "6. Pisz krótko, konkretnie, po polsku.",
