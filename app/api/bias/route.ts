@@ -1,9 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type } from "@google/genai";
 import Parser from "rss-parser";
-import yahooFinance from "yahoo-finance2";
+import { Redis } from "@upstash/redis";
 
 const parser = new Parser();
+
+const hasRedis =
+  !!process.env.UPSTASH_REDIS_REST_URL &&
+  !!process.env.UPSTASH_REDIS_REST_TOKEN;
+
+const redis = hasRedis ? Redis.fromEnv() : null;
 
 const SYMBOLS = [
   "NQ=F",
@@ -22,19 +28,33 @@ const RSS_FEEDS = [
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
+function getTodayKey() {
+  return new Date().toLocaleDateString("sv-SE", {
+    timeZone: "Europe/Warsaw",
+  });
+}
+
 async function getMarketSnapshots() {
   const results = await Promise.all(
     SYMBOLS.map(async (symbol) => {
       try {
-        const quote: any = await yahooFinance.quote(symbol);
-        return {
-          symbol,
-          price: quote?.regularMarketPrice ?? null,
-          changePercent:
-            typeof quote?.regularMarketChangePercent === "number"
-              ? Number(quote.regularMarketChangePercent.toFixed(2))
-              : null,
-        };
+        const url =
+          "https://query1.finance.yahoo.com/v8/finance/chart/" +
+          encodeURIComponent(symbol) +
+          "?interval=1d&range=2d";
+        const res = await fetch(url, {
+          headers: { "User-Agent": "Mozilla/5.0" },
+          cache: "no-store",
+        });
+        const json = await res.json();
+        const meta = json?.chart?.result?.[0]?.meta;
+        const price = meta?.regularMarketPrice ?? null;
+        const prevClose = meta?.chartPreviousClose ?? meta?.previousClose ?? null;
+        const changePercent =
+          price !== null && prevClose
+            ? Number((((price - prevClose) / prevClose) * 100).toFixed(2))
+            : null;
+        return { symbol, price, changePercent };
       } catch {
         return { symbol, price: null, changePercent: null };
       }
@@ -56,7 +76,7 @@ async function getHeadlines() {
           }
         }
       } catch {
-        // Ignoruj pojedynczy niedostępny feed RSS
+        // Ignoruj pojedynczy niedostępny feed
       }
     })
   );
@@ -64,8 +84,23 @@ async function getHeadlines() {
   return headlines.slice(0, 20);
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const requestedDate = req.nextUrl.searchParams.get("date");
+    const todayKey = getTodayKey();
+
+    if (requestedDate && redis) {
+      const saved = await redis.get("nq_bias:" + requestedDate);
+      const dates = ((await redis.smembers("nq_bias_dates")) || []).sort().reverse();
+      if (!saved) {
+        return NextResponse.json(
+          { error: "Brak zapisanego biasu dla dnia " + requestedDate, dates },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json({ ...(saved as object), dateKey: requestedDate, dates });
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
@@ -157,8 +192,9 @@ export async function GET() {
         : Math.round(((analysis.bullishPercent ?? 50) / Math.max(total, 1)) * 100);
     const bearishPercent = 100 - bullishPercent;
 
-    return NextResponse.json({
+    const payload = {
       updatedAt: new Date().toISOString(),
+      dateKey: todayKey,
       direction: analysis.direction,
       bullishPercent,
       bearishPercent,
@@ -172,7 +208,16 @@ export async function GET() {
       invalidation: analysis.invalidation,
       markets,
       headlinesCount: headlines.length,
-    });
+    };
+
+    let dates: string[] = [todayKey];
+    if (redis) {
+      await redis.set("nq_bias:" + todayKey, payload);
+      await redis.sadd("nq_bias_dates", todayKey);
+      dates = ((await redis.smembers("nq_bias_dates")) || []).sort().reverse();
+    }
+
+    return NextResponse.json({ ...payload, dates });
   } catch (error: any) {
     return NextResponse.json(
       { error: error?.message || "Błąd podczas generowania biasu dla NQ." },
