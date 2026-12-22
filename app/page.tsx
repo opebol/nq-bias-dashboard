@@ -40,12 +40,19 @@ type TrendData = {
   nqVsEs5d: number | null;
 };
 
+type SessionOutcome = {
+  actualDirection: "UP" | "DOWN" | "FLAT";
+  changePercent: number;
+  isHit: boolean | null;
+};
+
 type CalendarSummary = {
   direction: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE";
   bullishPercent: number;
   bearishPercent: number;
   confidencePercent: number;
   source?: string;
+  outcome?: SessionOutcome | null;
 };
 
 type BiasData = {
@@ -66,6 +73,7 @@ type BiasData = {
   trend?: TrendData | null;
   markets: MarketItem[];
   headlinesCount: number;
+  outcome?: SessionOutcome | null;
   calendar?: Record<string, CalendarSummary>;
 };
 
@@ -73,6 +81,9 @@ type NullableBias = BiasData | null;
 
 const MIN_DATE_KEY = "2026-01-01";
 const MIN_YEAR = 2026;
+
+const HIGH_IMPACT_REGEX =
+  /\b(CPI|PPI|NFP|FOMC|POWELL|FED|PCE|PAYROLLS|RATE|INFLATION)\b/i;
 
 const SYMBOL_LABELS: Record<string, string> = {
   "NQ=F": "Nasdaq 100",
@@ -215,6 +226,24 @@ export default function HomePage() {
     }
   }, [calendarOpen, calendarMap]);
 
+  const winRateStats = useMemo(() => {
+    let hits = 0;
+    let total = 0;
+    Object.values(calendarMap).forEach((entry) => {
+      if (entry.outcome && typeof entry.outcome.isHit === "boolean") {
+        total += 1;
+        if (entry.outcome.isHit) hits += 1;
+      }
+    });
+    const pct = total > 0 ? Math.round((hits / total) * 100) : null;
+    return { hits, total, pct };
+  }, [calendarMap]);
+
+  const highImpactNews = useMemo(() => {
+    const list = data?.marketEvents?.majorNews || [];
+    return list.filter((n) => HIGH_IMPACT_REGEX.test(n));
+  }, [data]);
+
   const daysGrid = useMemo(() => {
     const firstDay = new Date(Date.UTC(viewYear, viewMonth, 1));
     const startOffset = (firstDay.getUTCDay() + 6) % 7;
@@ -319,6 +348,24 @@ export default function HomePage() {
         </div>
       </div>
 
+      {highImpactNews.length > 0 && (
+        <div className="mb-6 rounded-2xl border border-rose-500/60 bg-rose-500/15 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-rose-300">
+              ⚠️ HIGH IMPACT NEWS — ZACHOWAJ OSTROŻNOŚĆ
+            </span>
+            <span className="rounded-full bg-rose-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-rose-200">
+              Nie łap pozycji tuż przed publikacją
+            </span>
+          </div>
+          <ul className="mt-2 space-y-1 text-sm font-medium text-rose-100">
+            {highImpactNews.map((item, idx) => (
+              <li key={idx}>• {item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {calendarOpen && (
         <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900/75 p-3 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -360,7 +407,24 @@ export default function HomePage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200">
+                Win Rate:{" "}
+                <span
+                  className={
+                    winRateStats.pct === null
+                      ? "text-slate-400"
+                      : winRateStats.pct >= 55
+                      ? "text-emerald-400"
+                      : "text-rose-400"
+                  }
+                >
+                  {winRateStats.pct !== null
+                    ? `${winRateStats.pct}% (${winRateStats.hits}/${winRateStats.total})`
+                    : "Brak rozliczonych dni"}
+                </span>
+              </div>
+
               <select
                 value={viewMonth}
                 onChange={(e) => setViewMonth(Number(e.target.value))}
@@ -442,11 +506,29 @@ export default function HomePage() {
                     <span className="text-xs font-bold text-white sm:text-sm">
                       {cell.day}
                     </span>
-                    {cell.key === todayKey && (
-                      <span className="hidden rounded bg-blue-500/20 px-1 py-0.5 text-[9px] font-semibold text-blue-300 sm:inline">
-                        DZIŚ
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {summary?.outcome?.isHit === true && (
+                        <span
+                          title={`Trafiony (${fmtPct(summary.outcome.changePercent)})`}
+                          className="rounded bg-emerald-500/25 px-1 text-[10px] font-bold text-emerald-300"
+                        >
+                          ✓
+                        </span>
+                      )}
+                      {summary?.outcome?.isHit === false && (
+                        <span
+                          title={`Nietrafiony (${fmtPct(summary.outcome.changePercent)})`}
+                          className="rounded bg-rose-500/25 px-1 text-[10px] font-bold text-rose-300"
+                        >
+                          ✗
+                        </span>
+                      )}
+                      {cell.key === todayKey && (
+                        <span className="hidden rounded bg-blue-500/20 px-1 py-0.5 text-[9px] font-semibold text-blue-300 sm:inline">
+                          DZIŚ
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {summary ? (
@@ -582,6 +664,24 @@ export default function HomePage() {
                           {data.confidencePercent}%
                         </strong>
                       </span>
+                      {data.outcome && (
+                        <span
+                          className={
+                            "rounded-full border px-3 py-0.5 text-xs font-semibold " +
+                            (data.outcome.isHit === true
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                              : data.outcome.isHit === false
+                              ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                              : "border-slate-600 bg-slate-800 text-slate-300")
+                          }
+                        >
+                          {data.outcome.isHit === true
+                            ? `✓ Trafiony (${fmtPct(data.outcome.changePercent)})`
+                            : data.outcome.isHit === false
+                            ? `✗ Nietrafiony (${fmtPct(data.outcome.changePercent)})`
+                            : `Wynik sesji: ${fmtPct(data.outcome.changePercent)}`}
+                        </span>
+                      )}
                       {data.source && (
                         <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
                           {data.source === "live_pre_ny_0900"
