@@ -229,7 +229,7 @@ async function getTrendContext(
   targetDate: string,
   isHistorical: boolean,
   liveNqPrice: number | null
-): Promise<TrendData null |> {
+): Promise<TrendData | null> {
   try {
     const [nqRows, esRows] = await Promise.all([
       fetchDailyHistory("NQ=F", targetDate, isHistorical),
