@@ -63,6 +63,8 @@ type TrendData = {
   nqVsEs5d: number | null;
 };
 
+type NullableTrend = TrendData | null;
+
 function isValidDateKey(value: string | null): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
@@ -121,6 +123,11 @@ function formatPreNyLabelPL(dateKey: string): string {
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(tsSec * 1000));
+}
+
+function isAfterPreNyWindow(dateKey: string): boolean {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return nowSec >= getPreNy0900TimestampUtc(dateKey);
 }
 
 function sleep(ms: number) {
@@ -266,7 +273,7 @@ async function getTrendContext(
   targetDate: string,
   isHistorical: boolean,
   liveNqPrice: number | null
-): Promise<TrendData | null> {
+): Promise<NullableTrend> {
   try {
     const [nqRows, esRows] = await Promise.all([
       fetchDailyHistory("NQ=F", targetDate, isHistorical),
@@ -559,15 +566,40 @@ export async function GET(req: NextRequest) {
     const targetKey = requestedDate || todayKey;
     const isHistorical = targetKey < todayKey;
     const preNyTimePL = formatPreNyLabelPL(targetKey);
+    const afterPreNy = isAfterPreNyWindow(targetKey);
 
-    if (!forceRefresh && !isCron && redis) {
-      const saved: any = await redis.get("nq_bias:" + targetKey);
-      if (saved && saved.trend) {
+    const existingOfficial: any = redis
+      ? await redis.get("nq_bias:" + targetKey)
+      : null;
+
+    // Dla oficjalnego zapisu 15:00/09:00 NY (lub gdy minęło okno 09:00 NY i mamy zapis):
+    // zwykłe wejścia NIGDY nie przeliczają ponownie.
+    if (!forceRefresh && !isCron && existingOfficial) {
+      const isOfficialSaved = existingOfficial.source === "live_pre_ny_0900";
+      if (isOfficialSaved || isHistorical || afterPreNy) {
         const calendar = await getCalendarSummaries();
         return NextResponse.json({
-          ...saved,
+          ...existingOfficial,
           dateKey: targetKey,
-          preNyTimePL: saved.preNyTimePL || preNyTimePL,
+          preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
+          lockedAfter1500: isOfficialSaved || afterPreNy,
+          calendar,
+        });
+      }
+    }
+
+    // Przed 09:00 NY (przed 15:00 PL) dla dzisiejszego dnia: limit maks. 1 sprawdzenie na godzinę
+    if (!forceRefresh && !isCron && !isHistorical && !afterPreNy && redis) {
+      const hourlyPreview: any = await redis.get(
+        "nq_bias_hourly_preview:" + targetKey
+      );
+      if (hourlyPreview) {
+        const calendar = await getCalendarSummaries();
+        return NextResponse.json({
+          ...hourlyPreview,
+          dateKey: targetKey,
+          preNyTimePL,
+          lockedAfter1500: false,
           calendar,
         });
       }
@@ -619,7 +651,7 @@ export async function GET(req: NextRequest) {
       "5. W sekcji marketEvents określ:",
       "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie. W przeciwnym razie false.",
       '   - sessionClosePL: Dla standardowego dnia roboczego futures NQ (przerwa CME o 17:00 ET) wpisz dokładnie "23:00 (Standardowo)" w czasie zimowym CET (albo "22:00" wyłącznie przy krótkim rozjeździe DST). W dni wczesnego zamknięcia podaj godzinę w czasie PL. NIE wpisuj 22:00 dla zwykłego dnia zimowego.',
-      "   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, itp.). Jeśli nie ma, zostaw pustą tablicę [].",
+      '   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, itp.). KAŻDY wpis MUSI zawierać godzinę, np. "14:30 PL (08:30 ET) — CPI r/r" albo "20:00 PL (14:00 ET) — FOMC". Jeśli nie ma, zostaw pustą tablicę [].',
       "   - tradingNote: 1 krótkie zdanie o volatility / czy warunki są dobre do tradingu w ten dzień (po polsku).",
       "6. Pisz krótko, konkretnie, po polsku.",
     ].join("\n");
@@ -689,10 +721,11 @@ export async function GET(req: NextRequest) {
           );
     const bearishPercent = 100 - bullishPercent;
 
-    const existingOfficial: any =
-      redis && !isCron ? await redis.get("nq_bias:" + targetKey) : null;
     const preserveOfficial =
       forceRefresh && existingOfficial?.source === "live_pre_ny_0900";
+
+    const isPreWindowPreview =
+      !isCron && !isHistorical && !afterPreNy && !existingOfficial;
 
     const payload = {
       updatedAt: new Date().toISOString(),
@@ -704,6 +737,8 @@ export async function GET(req: NextRequest) {
         ? "manual_override"
         : isHistorical
         ? "backfill_pre_ny_0900_approx"
+        : isPreWindowPreview
+        ? "hourly_preview"
         : "live_pre_ny_0900",
       direction: analysis.direction,
       bullishPercent,
@@ -730,6 +765,10 @@ export async function GET(req: NextRequest) {
     if (redis) {
       if (preserveOfficial) {
         await redis.set("nq_bias_manual:" + targetKey, payload);
+      } else if (isPreWindowPreview) {
+        await redis.set("nq_bias_hourly_preview:" + targetKey, payload, {
+          ex: 3600,
+        });
       } else {
         await redis.set("nq_bias:" + targetKey, payload);
         await redis.sadd("nq_bias_dates", targetKey);
@@ -737,7 +776,11 @@ export async function GET(req: NextRequest) {
     }
 
     const calendar = await getCalendarSummaries();
-    return NextResponse.json({ ...payload, calendar });
+    return NextResponse.json({
+      ...payload,
+      lockedAfter1500: existingOfficial?.source === "live_pre_ny_0900" || afterPreNy,
+      calendar,
+    });
   } catch (error: any) {
     return NextResponse.json(
       { error: error?.message || "Błąd podczas generowania biasu dla NQ." },
