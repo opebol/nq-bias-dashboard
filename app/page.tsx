@@ -83,7 +83,7 @@ export default function HomePage() {
   const [data, setData] = useState<BiasData | null>(null);
   const [calendarMap, setCalendarMap] = useState<Record<string, CalendarSummary>>({});
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
-  const [calendarOpen, setCalendarOpen] = useState<boolean>(true);
+  const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
 
   const initialParts = todayKey.split("-").map(Number);
   const [viewYear, setViewYear] = useState<number>(initialParts[0] || 2026);
