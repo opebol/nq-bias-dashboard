@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/bias",
+      "schedule": "0 14 * * 1-5"
+    }
+  ]
+}
