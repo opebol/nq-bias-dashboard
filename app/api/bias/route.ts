@@ -33,7 +33,7 @@ const RSS_FEEDS = [
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
-const MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"];
+const MODEL_NAME = "gemini-3.5-flash-lite";
 
 const NY_TZ = "America/New_York";
 const WARSAW_TZ = "Europe/Warsaw";
@@ -153,7 +153,7 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
           Accept: "application/json",
         },
         cache: "no-store",
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(7000),
       });
       if (!res.ok) continue;
       const json = await res.json();
@@ -367,32 +367,30 @@ async function getTrendContext(
 async function generateWithRetry(ai: GoogleGenAI, prompt: string, schema: any) {
   let lastError: any = null;
 
-  for (const model of MODEL_CANDIDATES) {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: schema,
-          },
-        });
-        if (response.text) {
-          return cleanJsonText(response.text);
-        }
-        throw new Error("Gemini zwróciło pustą odpowiedź.");
-      } catch (err: any) {
-        lastError = err;
-        const msg = String(err?.message || "");
-        const isOverloaded =
-          msg.includes("503") ||
-          msg.includes("UNAVAILABLE") ||
-          msg.includes("high demand") ||
-          msg.includes("429");
-        if (!isOverloaded) break;
-        await sleep(attempt * 900);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: schema,
+        },
+      });
+      if (response.text) {
+        return cleanJsonText(response.text);
       }
+      throw new Error("Gemini zwróciło pustą odpowiedź.");
+    } catch (err: any) {
+      lastError = err;
+      const msg = String(err?.message || "");
+      const isTransient =
+        msg.includes("503") ||
+        msg.includes("UNAVAILABLE") ||
+        msg.includes("high demand") ||
+        msg.includes("429");
+      if (!isTransient) break;
+      await sleep(attempt * 800);
     }
   }
 
@@ -561,46 +559,41 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
     const todayKey = getTodayKey();
     const targetKey = requestedDate || todayKey;
     const isHistorical = targetKey < todayKey;
     const preNyTimePL = formatPreNyLabelPL(targetKey);
     const afterPreNy = isAfterPreNyWindow(targetKey);
+    const includeCalendar = req.nextUrl.searchParams.get("calendar") === "1";
 
     const existingOfficial: any = redis
       ? await redis.get("nq_bias:" + targetKey)
       : null;
 
-    // Dla oficjalnego zapisu 15:00/09:00 NY (lub gdy minęło okno 09:00 NY i mamy zapis):
-    // zwykłe wejścia NIGDY nie przeliczają ponownie.
-    if (!forceRefresh && !isCron && existingOfficial) {
+    if (!isCron && existingOfficial) {
       const isOfficialSaved = existingOfficial.source === "live_pre_ny_0900";
-      if (isOfficialSaved || isHistorical || afterPreNy) {
-        const calendar = await getCalendarSummaries();
-        return NextResponse.json({
-          ...existingOfficial,
-          dateKey: targetKey,
-          preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
-          lockedAfter1500: isOfficialSaved || afterPreNy,
-          calendar,
-        });
-      }
+      const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
+      return NextResponse.json({
+        ...existingOfficial,
+        dateKey: targetKey,
+        preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
+        lockedAfter1500: isOfficialSaved || afterPreNy,
+        ...(calendar ? { calendar } : {}),
+      });
     }
 
-    // Przed 09:00 NY (przed 15:00 PL) dla dzisiejszego dnia: limit maks. 1 sprawdzenie na godzinę
-    if (!forceRefresh && !isCron && !isHistorical && !afterPreNy && redis) {
+    if (!isCron && !isHistorical && !afterPreNy && redis) {
       const hourlyPreview: any = await redis.get(
         "nq_bias_hourly_preview:" + targetKey
       );
       if (hourlyPreview) {
-        const calendar = await getCalendarSummaries();
+        const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
         return NextResponse.json({
           ...hourlyPreview,
           dateKey: targetKey,
           preNyTimePL,
           lockedAfter1500: false,
-          calendar,
+          ...(calendar ? { calendar } : {}),
         });
       }
     }
@@ -721,9 +714,6 @@ export async function GET(req: NextRequest) {
           );
     const bearishPercent = 100 - bullishPercent;
 
-    const preserveOfficial =
-      forceRefresh && existingOfficial?.source === "live_pre_ny_0900";
-
     const isPreWindowPreview =
       !isCron && !isHistorical && !afterPreNy && !existingOfficial;
 
@@ -733,8 +723,6 @@ export async function GET(req: NextRequest) {
       preNyTimePL,
       source: isCron
         ? "live_pre_ny_0900"
-        : preserveOfficial
-        ? "manual_override"
         : isHistorical
         ? "backfill_pre_ny_0900_approx"
         : isPreWindowPreview
@@ -763,9 +751,7 @@ export async function GET(req: NextRequest) {
     };
 
     if (redis) {
-      if (preserveOfficial) {
-        await redis.set("nq_bias_manual:" + targetKey, payload);
-      } else if (isPreWindowPreview) {
+      if (isPreWindowPreview) {
         await redis.set("nq_bias_hourly_preview:" + targetKey, payload, {
           ex: 3600,
         });
@@ -775,11 +761,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const calendar = await getCalendarSummaries();
+    const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
     return NextResponse.json({
       ...payload,
       lockedAfter1500: existingOfficial?.source === "live_pre_ny_0900" || afterPreNy,
-      calendar,
+      ...(calendar ? { calendar } : {}),
     });
   } catch (error: any) {
     return NextResponse.json(
