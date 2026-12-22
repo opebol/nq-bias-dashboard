@@ -80,15 +80,15 @@ async function getMarketSnapshots(targetDate?: string) {
     SYMBOLS.map(async (symbol) => {
       try {
         if (targetDate) {
-          const targetTs = Math.floor(
-            new Date(targetDate + "T23:59:59Z").getTime() / 1000
+          const target14Utc = Math.floor(
+            new Date(targetDate + "T14:00:00Z").getTime() / 1000
           );
-          const period1 = targetTs - 10 * 24 * 60 * 60;
-          const period2 = targetTs + 24 * 60 * 60;
+          const period1 = target14Utc - 3 * 24 * 60 * 60;
+          const period2 = target14Utc + 6 * 60 * 60;
           const url =
             "https://query1.finance.yahoo.com/v8/finance/chart/" +
             encodeURIComponent(symbol) +
-            "?interval=1d&period1=" +
+            "?interval=1h&period1=" +
             period1 +
             "&period2=" +
             period2;
@@ -97,26 +97,32 @@ async function getMarketSnapshots(targetDate?: string) {
             cache: "no-store",
           });
           const json = await res.json();
-          const result = json?.chart?.result?.[0];
+          const r = json?.chart?.result?.[0];
+          const ts: number[] = r?.timestamp || [];
           const closes: (number | null)[] =
-            result?.indicators?.quote?.[0]?.close || [];
-          const validCloses = closes.filter(
-            (c): c is number => typeof c === "number"
-          );
-          if (validCloses.length >= 2) {
-            const price = Number(validCloses[validCloses.length - 1].toFixed(2));
-            const prev = validCloses[validCloses.length - 2];
-            const changePercent = Number(
-              (((price - prev) / prev) * 100).toFixed(2)
-            );
+            r?.indicators?.quote?.[0]?.close || [];
+
+          let bestIdx = -1;
+          let bestDiff = Infinity;
+          ts.forEach((t, i) => {
+            if (typeof closes[i] === "number" && t <= target14Utc + 1800) {
+              const diff = Math.abs(t - target14Utc);
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                bestIdx = i;
+              }
+            }
+          });
+
+          if (bestIdx >= 0) {
+            const price = Number((closes[bestIdx] as number).toFixed(2));
+            const prevIdx = Math.max(0, bestIdx - 24);
+            const prev = closes[prevIdx];
+            const changePercent =
+              typeof prev === "number" && prev
+                ? Number((((price - prev) / prev) * 100).toFixed(2))
+                : null;
             return { symbol, price, changePercent };
-          }
-          if (validCloses.length === 1) {
-            return {
-              symbol,
-              price: Number(validCloses[0].toFixed(2)),
-              changePercent: null,
-            };
           }
           return { symbol, price: null, changePercent: null };
         }
@@ -249,7 +255,7 @@ export async function GET(req: NextRequest) {
     const headlinesText = isHistorical
       ? "- Analiza historyczna dla daty " +
         targetKey +
-        " (brak archiwalnych RSS, bazuj na historycznych korelacjach rynkowych i swojej wiedzy o tym dniu)."
+        " na moment ok. 15:00 CET (14:00 UTC), tuż przed otwarciem sesji w Nowym Jorku. Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później."
       : headlines.length
       ? headlines.map((h) => "- " + h).join("\n")
       : "- Brak nagłówków RSS (bazuj na korelacjach)";
@@ -323,6 +329,7 @@ export async function GET(req: NextRequest) {
     const payload = {
       updatedAt: new Date().toISOString(),
       dateKey: targetKey,
+      source: isHistorical ? "backfill_1500_approx" : "live_1500",
       direction: analysis.direction,
       bullishPercent,
       bearishPercent,
