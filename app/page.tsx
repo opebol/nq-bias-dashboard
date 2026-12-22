@@ -71,6 +71,9 @@ type BiasData = {
 
 type NullableBias = BiasData | null;
 
+const MIN_DATE_KEY = "2026-01-01";
+const MIN_YEAR = 2026;
+
 const SYMBOL_LABELS: Record<string, string> = {
   "NQ=F": "Nasdaq 100",
   "ES=F": "S&P 500",
@@ -109,6 +112,14 @@ function pad2(n: number) {
   return n < 10 ? "0" + n : String(n);
 }
 
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(
+    dt.getUTCDate()
+  )}`;
+}
+
 function fmtPct(v: number | null) {
   if (v === null || v === undefined) return "—";
   return (v > 0 ? "+" : "") + v + "%";
@@ -124,7 +135,9 @@ export default function HomePage() {
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
 
   const initialParts = todayKey.split("-").map(Number);
-  const [viewYear, setViewYear] = useState<number>(initialParts[0] || 2026);
+  const [viewYear, setViewYear] = useState<number>(
+    Math.max(MIN_YEAR, initialParts[0] || 2026)
+  );
   const [viewMonth, setViewMonth] = useState<number>(
     (initialParts[1] || 12) - 1
   );
@@ -145,12 +158,15 @@ export default function HomePage() {
     }
   }
 
-  async function loadBias(date: string, refresh = false) {
+  async function loadBias(date: string, includeCalendar = false) {
+    const clampedDate =
+      date < MIN_DATE_KEY ? MIN_DATE_KEY : date > todayKey ? todayKey : date;
+    setSelectedDate(clampedDate);
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ date });
-      if (refresh) params.set("refresh", "1");
+      const params = new URLSearchParams({ date: clampedDate });
+      if (includeCalendar) params.set("calendar", "1");
       const res = await fetch("/api/bias?" + params.toString(), {
         cache: "no-store",
       });
@@ -169,18 +185,33 @@ export default function HomePage() {
     }
   }
 
+  function syncCalendarViewToDate(dateKey: string) {
+    const [y, m] = dateKey.split("-").map(Number);
+    setViewYear(Math.max(MIN_YEAR, y || 2026));
+    setViewMonth((m || 1) - 1);
+  }
+
+  function stepDay(delta: number) {
+    const nextDate = shiftDateKey(selectedDate, delta);
+    if (nextDate < MIN_DATE_KEY || nextDate > todayKey) return;
+    syncCalendarViewToDate(nextDate);
+    loadBias(nextDate, calendarOpen);
+  }
+
   function goToToday() {
-    const parts = todayKey.split("-").map(Number);
-    setSelectedDate(todayKey);
-    setViewYear(parts[0] || 2026);
-    setViewMonth((parts[1] || 12) - 1);
-    loadBias(todayKey);
+    syncCalendarViewToDate(todayKey);
+    loadBias(todayKey, calendarOpen);
   }
 
   useEffect(() => {
-    loadCalendarOnly();
-    loadBias(selectedDate);
+    loadBias(selectedDate, false);
   }, []);
+
+  useEffect(() => {
+    if (calendarOpen && Object.keys(calendarMap).length === 0) {
+      loadCalendarOnly();
+    }
+  }, [calendarOpen, calendarMap]);
 
   const daysGrid = useMemo(() => {
     const firstDay = new Date(Date.UTC(viewYear, viewMonth, 1));
@@ -201,13 +232,16 @@ export default function HomePage() {
   }, [viewYear, viewMonth]);
 
   const years = useMemo(() => {
+    const maxYear = Math.max(MIN_YEAR, Number(todayKey.slice(0, 4)) || 2026);
     const arr: number[] = [];
-    for (let y = viewYear - 3; y <= viewYear + 1; y++) arr.push(y);
+    for (let y = MIN_YEAR; y <= maxYear; y++) arr.push(y);
     return arr;
-  }, [viewYear]);
+  }, [todayKey]);
 
   const isViewingToday = selectedDate === todayKey;
-  const isLockedToday = isViewingToday && Boolean(data?.lockedAfter1500);
+  const canGoPrevDay = selectedDate > MIN_DATE_KEY;
+  const canGoNextDay = selectedDate < todayKey;
+  const canGoPrevMonth = !(viewYear === MIN_YEAR && viewMonth === 0);
 
   const directionStyle =
     data?.direction === "BULLISH"
@@ -238,37 +272,47 @@ export default function HomePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-lg border border-slate-700 bg-slate-900">
+            <button
+              type="button"
+              onClick={() => stepDay(-1)}
+              disabled={loading || !canGoPrevDay}
+              title="Poprzedni dzień"
+              className="px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              ←
+            </button>
+            <span className="border-x border-slate-800 px-3 py-2 text-xs font-semibold text-slate-200">
+              {selectedDate}
+            </span>
+            <button
+              type="button"
+              onClick={() => stepDay(1)}
+              disabled={loading || !canGoNextDay}
+              title="Następny dzień"
+              className="px-3 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              →
+            </button>
+          </div>
+
           {!isViewingToday && (
             <button
+              type="button"
               onClick={goToToday}
-              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+              disabled={loading}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
             >
               Wróć do dzisiaj
             </button>
           )}
 
           <button
+            type="button"
             onClick={() => setCalendarOpen((v) => !v)}
             className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-100 transition hover:border-slate-500"
           >
-            {calendarOpen ? "Ukryj kalendarz" : `Kalendarz (${selectedDate})`}
-          </button>
-
-          <button
-            onClick={() => loadBias(selectedDate, true)}
-            disabled={loading || isLockedToday}
-            title={
-              isLockedToday
-                ? "Po 15:00 / zapisie 09:00 NY dane są zamrożone"
-                : "Przelicza ręcznie (nie nadpisuje zapisu live)"
-            }
-            className="rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {loading
-              ? "Analizuję..."
-              : isLockedToday
-              ? "Zamrożone (15:00)"
-              : "Przelicz ręcznie"}
+            {calendarOpen ? "Ukryj kalendarz" : "Kalendarz"}
           </button>
         </div>
       </div>
@@ -278,15 +322,18 @@ export default function HomePage() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <button
+                type="button"
+                disabled={!canGoPrevMonth}
                 onClick={() => {
+                  if (!canGoPrevMonth) return;
                   if (viewMonth === 0) {
                     setViewMonth(11);
-                    setViewYear((y) => y - 1);
+                    setViewYear((y) => Math.max(MIN_YEAR, y - 1));
                   } else {
                     setViewMonth((m) => m - 1);
                   }
                 }}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-sm text-white hover:bg-slate-700"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-sm text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 ←
               </button>
@@ -296,6 +343,7 @@ export default function HomePage() {
               </div>
 
               <button
+                type="button"
                 onClick={() => {
                   if (viewMonth === 11) {
                     setViewMonth(0);
@@ -316,16 +364,23 @@ export default function HomePage() {
                 onChange={(e) => setViewMonth(Number(e.target.value))}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
               >
-                {MONTH_NAMES.map((name, idx) => (
-                  <option key={name} value={idx}>
-                    {name}
-                  </option>
-                ))}
+                {MONTH_NAMES.map((name, idx) => {
+                  const disabledMonth = viewYear === MIN_YEAR && idx === 0 ? false : false;
+                  return (
+                    <option key={name} value={idx} disabled={disabledMonth}>
+                      {name}
+                    </option>
+                  );
+                })}
               </select>
 
               <select
                 value={viewYear}
-                onChange={(e) => setViewYear(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextY = Number(e.target.value);
+                  setViewYear(nextY);
+                  if (nextY === MIN_YEAR && viewMonth < 0) setViewMonth(0);
+                }}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
               >
                 {years.map((y) => (
@@ -356,7 +411,8 @@ export default function HomePage() {
                 );
               }
 
-              const isFuture = cell.key > todayKey;
+              const isOutOfRange =
+                cell.key > todayKey || cell.key < MIN_DATE_KEY;
               const isSelected = cell.key === selectedDate;
               const summary = calendarMap[cell.key];
 
@@ -372,15 +428,12 @@ export default function HomePage() {
                 <button
                   type="button"
                   key={cell.key}
-                  disabled={isFuture}
-                  onClick={() => {
-                    setSelectedDate(cell.key!);
-                    loadBias(cell.key!);
-                  }}
+                  disabled={isOutOfRange}
+                  onClick={() => loadBias(cell.key!, true)}
                   className={
                     "flex h-16 flex-col justify-between rounded-lg border p-1.5 text-left transition sm:h-24 sm:rounded-xl sm:p-2.5 " +
                     borderColor +
-                    (isFuture
+                    (isOutOfRange
                       ? " cursor-not-allowed opacity-35"
                       : " cursor-pointer hover:border-blue-400") +
                     (isSelected ? " ring-2 ring-blue-500" : "")
@@ -416,7 +469,7 @@ export default function HomePage() {
                     </div>
                   ) : (
                     <div className="text-[9px] text-slate-500 sm:text-[11px]">
-                      {isFuture ? "—" : "Brak"}
+                      {isOutOfRange ? "—" : "Brak"}
                     </div>
                   )}
                 </button>
