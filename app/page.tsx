@@ -29,7 +29,6 @@ type TrendData = {
   aboveEma20: boolean | null;
   aboveSma50: boolean | null;
   aboveSma200: boolean | null;
-  rsi14: number | null;
   change5d: number | null;
   change20d: number | null;
   pdh: number | null;
@@ -89,8 +88,8 @@ const HIGH_IMPACT_REGEX =
   /\b(CPI|PPI|NFP|FOMC|POWELL|FED|PCE|PAYROLLS|RATE|INFLATION)\b/i;
 
 const SYMBOL_LABELS: Record<string, string> = {
-  "NQ=F": "Nasdaq 100",
-  "ES=F": "S&P 500",
+  "MNQ=F": "Micro Nasdaq (MNQ)",
+  "MES=F": "Micro S&P (MES)",
   "^TNX": "Obligacje 10Y",
   "DX-Y.NYB": "Dolar (DXY)",
   "^VIX": "Strach (VIX)",
@@ -284,11 +283,11 @@ export default function HomePage() {
 
     for (let d = 1; d <= daysInMonth; d++) {
       const dt = new Date(Date.UTC(viewYear, viewMonth, d));
-      const dow = dt.getUTCDay(); // 0 = Nd, 6 = Sb
+      const dow = dt.getUTCDay();
       if (dow === 0 || dow === 6) continue;
 
       if (!firstWeekdayAdded) {
-        const startOffset = dow - 1; // Pn = 0 .. Pt = 4
+        const startOffset = dow - 1;
         for (let i = 0; i < startOffset; i++) {
           cells.push({ key: null, day: null });
         }
@@ -309,6 +308,7 @@ export default function HomePage() {
   }, [todayKey]);
 
   const isViewingToday = selectedDate === todayKey;
+  const isHistoricalView = selectedDate < todayKey;
   const canGoPrevDay = selectedDate > MIN_DATE_KEY;
   const canGoNextDay = selectedDate < todayKey;
   const canGoPrevMonth = !(viewYear === MIN_YEAR && viewMonth === 0);
@@ -334,10 +334,10 @@ export default function HomePage() {
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-            NQ Macro Bias Dashboard
+            MNQ Macro Bias Dashboard
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Sesja NY 09:30–16:00 • Zapis 09:00 NY • Rozliczenie WR% o 18:00 NY
+            Sesja NY 09:30–16:00 (MNQ) • Zapis 09:00 NY • Rozliczenie WR% o 18:00 NY
           </p>
         </div>
 
@@ -448,7 +448,7 @@ export default function HomePage() {
 
             <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
               <div className="rounded-lg border border-slate-700 bg-slate-950/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200">
-                Win Rate (NY):{" "}
+                Win Rate (MNQ):{" "}
                 <span
                   className={
                     winRateStats.pct === null
@@ -603,7 +603,7 @@ export default function HomePage() {
 
       {loading && !data ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center text-slate-400">
-          Pobieram dane rynkowe, trend D1, newsy i generuję bias dla NQ...
+          Pobieram dane rynkowe, trend D1, newsy i generuję bias dla MNQ...
         </div>
       ) : null}
 
@@ -620,7 +620,7 @@ export default function HomePage() {
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-                  Newsy, Bank Holiday i Godziny Sesji NQ
+                  Newsy, Bank Holiday i Godziny Sesji MNQ
                 </h2>
                 <div className="flex flex-wrap gap-2 text-xs font-semibold">
                   <span
@@ -682,7 +682,7 @@ export default function HomePage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-xs uppercase tracking-wider text-slate-400">
-                      Główny Bias NQ — Sesja NY 09:30–16:00{" "}
+                      Główny Bias MNQ — Sesja NY 09:30–16:00{" "}
                       {data.dateKey ? "(" + data.dateKey + ")" : ""}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -797,7 +797,7 @@ export default function HomePage() {
             <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">
-                  Trend & Struktura (D1 — NQ=F)
+                  Trend & Struktura (D1 — MNQ=F)
                 </h2>
                 <span
                   className={
@@ -809,7 +809,12 @@ export default function HomePage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div
+                className={
+                  "grid grid-cols-2 gap-3 " +
+                  (isHistoricalView ? "sm:grid-cols-3" : "sm:grid-cols-4")
+                }
+              >
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                   <div className="text-xs text-slate-400">
                     Średnie (EMA20 / SMA50 / 200)
@@ -858,9 +863,7 @@ export default function HomePage() {
                 </div>
 
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="text-xs text-slate-400">
-                    Momentum & RSI (14)
-                  </div>
+                  <div className="text-xs text-slate-400">Momentum (D1)</div>
                   <div className="mt-1.5 space-y-0.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-400">5D:</span>
@@ -886,63 +889,50 @@ export default function HomePage() {
                         {fmtPct(data.trend.change20d)}
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">RSI 14:</span>
-                      <span
-                        className={
-                          "font-semibold " +
-                          ((data.trend.rsi14 ?? 50) > 70
-                            ? "text-rose-400"
-                            : (data.trend.rsi14 ?? 50) < 30
-                            ? "text-emerald-400"
-                            : "text-white")
-                        }
-                      >
-                        {data.trend.rsi14 ?? "—"}
-                      </span>
-                    </div>
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="text-xs text-slate-400">
-                    Poprzedni dzień (PDH/PDL)
+                {!isHistoricalView && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="text-xs text-slate-400">
+                      Poprzedni dzień (PDH/PDL)
+                    </div>
+                    <div className="mt-1.5 space-y-0.5 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">PDH:</span>
+                        <span className="font-medium text-slate-200">
+                          {data.trend.pdh ?? "—"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">PDL:</span>
+                        <span className="font-medium text-slate-200">
+                          {data.trend.pdl ?? "—"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Pozycja:</span>
+                        <span className="font-medium text-blue-300">
+                          {data.trend.vsPrevDay === "ABOVE_PDH"
+                            ? "Nad PDH"
+                            : data.trend.vsPrevDay === "BELOW_PDL"
+                            ? "Pod PDL"
+                            : data.trend.vsPrevDay === "INSIDE_RANGE"
+                            ? "W środku"
+                            : "—"}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="mt-1.5 space-y-0.5 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">PDH:</span>
-                      <span className="font-medium text-slate-200">
-                        {data.trend.pdh ?? "—"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">PDL:</span>
-                      <span className="font-medium text-slate-200">
-                        {data.trend.pdl ?? "—"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Pozycja:</span>
-                      <span className="font-medium text-blue-300">
-                        {data.trend.vsPrevDay === "ABOVE_PDH"
-                          ? "Nad PDH"
-                          : data.trend.vsPrevDay === "BELOW_PDL"
-                          ? "Pod PDL"
-                          : data.trend.vsPrevDay === "INSIDE_RANGE"
-                          ? "W środku"
-                          : "—"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                )}
 
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                   <div className="text-xs text-slate-400">
-                    Siła NQ vs ES (5D)
+                    Siła MNQ vs MES (5D)
                   </div>
                   <div className="mt-1.5 space-y-0.5 text-xs">
                     <div className="flex justify-between">
-                      <span className="text-slate-400">ES 5D:</span>
+                      <span className="text-slate-400">MES 5D:</span>
                       <span className="font-medium text-slate-200">
                         {fmtPct(data.trend.esChange5d)}
                       </span>
@@ -961,10 +951,10 @@ export default function HomePage() {
                     </div>
                     <div className="pt-0.5 text-[11px] text-slate-400">
                       {(data.trend.nqVsEs5d ?? 0) > 0
-                        ? "NQ prowadzi rynek"
+                        ? "MNQ prowadzi rynek"
                         : (data.trend.nqVsEs5d ?? 0) < 0
-                        ? "NQ słabszy od S&P"
-                        : "Remis z S&P"}
+                        ? "MNQ słabszy od MES"
+                        : "Remis z MES"}
                     </div>
                   </div>
                 </div>
@@ -972,7 +962,7 @@ export default function HomePage() {
             </section>
           ) : (
             <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-amber-200">
-              Brak danych struktury D1 (Yahoo Finance nie zwróciło historii świec dla NQ=F / ES=F).
+              Brak danych struktury D1 (Yahoo Finance nie zwróciło historii świec dla MNQ=F / MES=F).
             </section>
           )}
 
@@ -1022,7 +1012,7 @@ export default function HomePage() {
           <section className="grid gap-4 md:grid-cols-2">
             <div className="rounded-2xl border border-emerald-500/20 bg-slate-900/70 p-5">
               <h3 className="text-sm font-semibold text-emerald-400">
-                Co wspiera NQ (Bullish)
+                Co wspiera MNQ (Bullish)
               </h3>
               <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-slate-200">
                 {data.bullishDrivers.map((item, idx) => (
@@ -1033,7 +1023,7 @@ export default function HomePage() {
 
             <div className="rounded-2xl border border-rose-500/20 bg-slate-900/70 p-5">
               <h3 className="text-sm font-semibold text-rose-400">
-                Co ciąży NQ (Bearish / Ryzyka)
+                Co ciąży MNQ (Bearish / Ryzyka)
               </h3>
               <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-slate-200">
                 {data.bearishDrivers.map((item, idx) => (
