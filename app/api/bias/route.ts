@@ -226,11 +226,11 @@ export async function GET(req: NextRequest) {
     const isHistorical = targetKey < todayKey;
 
     if (!forceRefresh && redis) {
-      const saved = await redis.get("nq_bias:" + targetKey);
-      if (saved) {
+      const saved: any = await redis.get("nq_bias:" + targetKey);
+      if (saved && saved.marketEvents) {
         const calendar = await getCalendarSummaries();
         return NextResponse.json({
-          ...(saved as object),
+          ...saved,
           dateKey: targetKey,
           calendar,
         });
@@ -262,7 +262,7 @@ export async function GET(req: NextRequest) {
 
     const prompt = [
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Nasdaq 100 (NQ).",
-      "Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) dla NQ na dzień " +
+      "Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) oraz sytuację kalendarzowo-sesyjną dla NQ na dzień " +
         targetKey +
         ".",
       "",
@@ -276,7 +276,11 @@ export async function GET(req: NextRequest) {
       "1. bullishPercent + bearishPercent MUSI równać się dokładnie 100 (liczby całkowite).",
       "2. confidencePercent to pewność sygnału (0-100).",
       '3. direction to "BULLISH", "BEARISH" albo "NEUTRAL / RANGE".',
-      "4. Uwzględniaj wrażliwość NQ na rentowności (^TNX), dolara (DX-Y.NYB), strach (^VIX) oraz liderów AI/Big Tech (NVDA, AAPL, MSFT).",
+      "4. W sekcji marketEvents określ:",
+      "   - isBankHoliday: true jeśli w USA jest święto bankowe / giełda zamknięta albo wczesne zamknięcie (np. 4 lipca, Thanksgiving, Wigilia, Boże Narodzenie, MLK Day, Presidents Day, Memorial Day, Juneteenth, Labor Day, Nowy Rok). W przeciwnym razie false.",
+      "   - sessionClosePL: dokładna godzina zamknięcia regularnej/futures sesji NQ w CZASIE POLSKIM (uwzględniając zmianę czasu USA vs Polska! Standardowo: 22:00 gdy trwa czas zimowy w USA/Polsce albo 23:00? Pamiętaj: normalnie NY zamyka się o 16:00 ET / 22:00 CET, a futures CME mają przerwę o 23:00 CET; w dni wczesnego zamknięcia np. 13:00 ET to 19:00 CET / 19:15 CET; przy braku przesunięcia zmian czasu różnica to 5h zamiast 6h). Napisz krótko, np. '23:00 (Normalne zamknięcie)', '22:00 (Zmiana czasu)' albo '19:15 (Wczesne zamknięcie - Wigilia)'.",
+      "   - majorNews: tablica stringów z kluczowymi wydarzeniami makro dla USD/NQ na ten dzień (CPI, PPI, FOMC, NFP, wystąpienia Powella, itp.). Jeśli nie ma, zostaw pustą tablicę [].",
+      "   - tradingNote: 1 krótkie zdanie o volatility / czy warunki są dobre do tradingu w ten dzień (po polsku).",
       "5. Pisz krótko, konkretnie, po polsku.",
     ].join("\n");
 
@@ -300,6 +304,24 @@ export async function GET(req: NextRequest) {
           items: { type: Type.STRING },
         },
         invalidation: { type: Type.STRING },
+        marketEvents: {
+          type: Type.OBJECT,
+          properties: {
+            isBankHoliday: { type: Type.BOOLEAN },
+            sessionClosePL: { type: Type.STRING },
+            majorNews: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            tradingNote: { type: Type.STRING },
+          },
+          required: [
+            "isBankHoliday",
+            "sessionClosePL",
+            "majorNews",
+            "tradingNote",
+          ],
+        },
       },
       required: [
         "direction",
@@ -310,6 +332,7 @@ export async function GET(req: NextRequest) {
         "bullishDrivers",
         "bearishDrivers",
         "invalidation",
+        "marketEvents",
       ],
     };
 
@@ -341,6 +364,12 @@ export async function GET(req: NextRequest) {
       bullishDrivers: analysis.bullishDrivers || [],
       bearishDrivers: analysis.bearishDrivers || [],
       invalidation: analysis.invalidation,
+      marketEvents: analysis.marketEvents || {
+        isBankHoliday: false,
+        sessionClosePL: "23:00 (Standardowo)",
+        majorNews: [],
+        tradingNote: "Brak szczególnych ostrzeżeń kalendarzowych.",
+      },
       markets,
       headlinesCount: headlines.length,
     };
