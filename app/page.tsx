@@ -83,6 +83,8 @@ const SYMBOL_LABELS: Record<string, string> = {
   NVDA: "Nvidia",
   AAPL: "Apple",
   MSFT: "Microsoft",
+  SMH: "Półprzewodniki (SMH)",
+  "CL=F": "Ropa (WTI)",
 };
 
 const MONTH_NAMES = [
