@@ -34,10 +34,42 @@ function getTodayKey() {
   });
 }
 
-async function getMarketSnapshots() {
+async function getMarketSnapshots(targetDate?: string) {
   const results = await Promise.all(
     SYMBOLS.map(async (symbol) => {
       try {
+        if (targetDate) {
+          // Pobierz świece dzienne z okolic wybranej historycznej daty
+          const targetTs = Math.floor(new Date(targetDate + "T23:59:59Z").getTime() / 1000);
+          const period1 = targetTs - 10 * 24 * 60 * 60;
+          const period2 = targetTs + 24 * 60 * 60;
+          const url =
+            "https://query1.finance.yahoo.com/v8/finance/chart/" +
+            encodeURIComponent(symbol) +
+            "?interval=1d&period1=" +
+            period1 +
+            "&period2=" +
+            period2;
+          const res = await fetch(url, {
+            headers: { "User-Agent": "Mozilla/5.0" },
+            cache: "no-store",
+          });
+          const json = await res.json();
+          const result = json?.chart?.result?.[0];
+          const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close || [];
+          const validCloses = closes.filter((c): c is number => typeof c === "number");
+          if (validCloses.length >= 2) {
+            const price = Number(validCloses[validCloses.length - 1].toFixed(2));
+            const prev = validCloses[validCloses.length - 2];
+            const changePercent = Number((((price - prev) / prev) * 100).toFixed(2));
+            return { symbol, price, changePercent };
+          }
+          if (validCloses.length === 1) {
+            return { symbol, price: Number(validCloses[0].toFixed(2)), changePercent: null };
+          }
+          return { symbol, price: null, changePercent: null };
+        }
+
         const url =
           "https://query1.finance.yahoo.com/v8/finance/chart/" +
           encodeURIComponent(symbol) +
@@ -87,18 +119,19 @@ async function getHeadlines() {
 export async function GET(req: NextRequest) {
   try {
     const requestedDate = req.nextUrl.searchParams.get("date");
+    const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
     const todayKey = getTodayKey();
+    const targetKey = requestedDate || todayKey;
+    const isHistorical = targetKey < todayKey;
 
-    if (requestedDate && redis) {
-      const saved = await redis.get("nq_bias:" + requestedDate);
-      const dates = ((await redis.smembers("nq_bias_dates")) || []).sort().reverse();
-      if (!saved) {
-        return NextResponse.json(
-          { error: "Brak zapisanego biasu dla dnia " + requestedDate, dates },
-          { status: 404 }
-        );
+    if (!forceRefresh && redis) {
+      const saved = await redis.get("nq_bias:" + targetKey);
+      if (saved) {
+        return NextResponse.json({
+          ...(saved as object),
+          dateKey: targetKey,
+        });
       }
-      return NextResponse.json({ ...(saved as object), dateKey: requestedDate, dates });
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
@@ -110,24 +143,26 @@ export async function GET(req: NextRequest) {
     }
 
     const [markets, headlines] = await Promise.all([
-      getMarketSnapshots(),
-      getHeadlines(),
+      getMarketSnapshots(isHistorical ? targetKey : undefined),
+      isHistorical ? Promise.resolve([]) : getHeadlines(),
     ]);
 
     const ai = new GoogleGenAI({ apiKey });
 
-    const headlinesText = headlines.length
+    const headlinesText = isHistorical
+      ? "- Analiza historyczna dla daty " + targetKey + " (brak archiwalnych RSS, bazuj na historycznych korelacjach rynkowych i swojej wiedzy o tym dniu)."
+      : headlines.length
       ? headlines.map((h) => "- " + h).join("\n")
       : "- Brak nagłówków RSS (bazuj na korelacjach)";
 
     const prompt = [
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Nasdaq 100 (NQ).",
-      "Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) dla NQ na podstawie poniższych danych.",
+      "Oceń GŁÓWNY bias (wyższy interwał / sesja główna, NIE szum z 1m czy 5m) dla NQ na dzień " + targetKey + ".",
       "",
       "Dane rynkowe (Yahoo Finance):",
       JSON.stringify(markets, null, 2),
       "",
-      "Najnowsze nagłówki ze świata / makro / tech:",
+      "Nagłówki / Kontekst:",
       headlinesText,
       "",
       "Zasady:",
@@ -194,7 +229,7 @@ export async function GET(req: NextRequest) {
 
     const payload = {
       updatedAt: new Date().toISOString(),
-      dateKey: todayKey,
+      dateKey: targetKey,
       direction: analysis.direction,
       bullishPercent,
       bearishPercent,
@@ -210,14 +245,12 @@ export async function GET(req: NextRequest) {
       headlinesCount: headlines.length,
     };
 
-    let dates: string[] = [todayKey];
     if (redis) {
-      await redis.set("nq_bias:" + todayKey, payload);
-      await redis.sadd("nq_bias_dates", todayKey);
-      dates = ((await redis.smembers("nq_bias_dates")) || []).sort().reverse();
+      await redis.set("nq_bias:" + targetKey, payload);
+      await redis.sadd("nq_bias_dates", targetKey);
     }
 
-    return NextResponse.json({ ...payload, dates });
+    return NextResponse.json(payload);
   } catch (error: any) {
     return NextResponse.json(
       { error: error?.message || "Błąd podczas generowania biasu dla NQ." },
