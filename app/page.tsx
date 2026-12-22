@@ -157,7 +157,7 @@ export default function HomePage() {
             NQ Macro Bias Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Auto-aktualizacja: Pn–Pt 15:00 CET • Kliknij dzień w kalendarzu, aby zobaczyć bias i newsy
+            Auto-aktualizacja: Pn–Pt 09:00 NY (30 min przed otwarciem) • Kliknij dzień w kalendarzu, aby zobaczyć bias i newsy
           </p>
         </div>
 
