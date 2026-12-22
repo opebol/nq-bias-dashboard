@@ -68,6 +68,12 @@ type TrendData = {
 
 type NullableTrend = TrendData | null;
 
+type SessionOutcome = {
+  actualDirection: "UP" | "DOWN" | "FLAT";
+  changePercent: number;
+  isHit: boolean | null;
+};
+
 function isValidDateKey(value: string | null): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
@@ -168,6 +174,60 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
     }
   }
   return null;
+}
+
+async function evaluateSessionOutcome(
+  dateKey: string,
+  biasDirection: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE"
+): Promise<SessionOutcome null |> {
+  try {
+    const startSec = getPreNy0900TimestampUtc(dateKey) - 24 * 60 * 60;
+    const endSec = getPreNy0900TimestampUtc(dateKey) + 3 * 24 * 60 * 60;
+    const json = await fetchYahooJson(
+      "/v8/finance/chart/" +
+        encodeURIComponent("NQ=F") +
+        "?interval=1d&period1=" +
+        startSec +
+        "&period2=" +
+        endSec
+    );
+    const r = json?.chart?.result?.[0];
+    if (!r) return null;
+
+    const ts: number[] = r?.timestamp || [];
+    const quote = r?.indicators?.quote?.[0] || {};
+    const opens: (number | null)[] = quote.open || [];
+    const closes: (number | null)[] = quote.close || [];
+
+    for (let i = 0; i < ts.length; i++) {
+      const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
+        timeZone: NY_TZ,
+      });
+      if (dateStr === dateKey) {
+        const o = opens[i];
+        const c = closes[i];
+        if (typeof o === "number" && typeof c === "number" && o > 0) {
+          const changePercent = Number((((c - o) / o) * 100).toFixed(2));
+          const actualDirection: SessionOutcome["actualDirection"] =
+            changePercent > 0.05
+              ? "UP"
+              : changePercent < -0.05
+              ? "DOWN"
+              : "FLAT";
+          let isHit: boolean | null = null;
+          if (biasDirection === "BULLISH") {
+            isHit = actualDirection === "UP";
+          } else if (biasDirection === "BEARISH") {
+            isHit = actualDirection === "DOWN";
+          }
+          return { actualDirection, changePercent, isHit };
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function calcSMA(values: number[], period: number): number | null {
@@ -499,11 +559,13 @@ async function getCalendarSummaries() {
       bearishPercent: number;
       confidencePercent: number;
       source?: string;
+      outcome?: SessionOutcome | null;
     }
   > = {};
 
   if (!redis) return map;
 
+  const todayKey = getTodayKey();
   const dates = ((await redis.smembers("nq_bias_dates")) || []) as string[];
   const recentDates = dates.sort().reverse().slice(0, 120);
 
@@ -512,12 +574,20 @@ async function getCalendarSummaries() {
       try {
         const item: any = await redis.get("nq_bias:" + d);
         if (item) {
+          let outcome: SessionOutcome | null = item.outcome ?? null;
+          if (!outcome && d < todayKey) {
+            outcome = await evaluateSessionOutcome(d, item.direction);
+            if (outcome) {
+              await redis.set("nq_bias:" + d, { ...item, outcome });
+            }
+          }
           map[d] = {
             direction: item.direction,
             bullishPercent: item.bullishPercent,
             bearishPercent: item.bearishPercent,
             confidencePercent: item.confidencePercent,
             source: item.source,
+            outcome,
           };
         }
       } catch {
@@ -575,10 +645,24 @@ export async function GET(req: NextRequest) {
       : null;
 
     if (!isCron && existingOfficial) {
+      let outcome: SessionOutcome | null = existingOfficial.outcome ?? null;
+      if (!outcome && isHistorical && redis) {
+        outcome = await evaluateSessionOutcome(
+          targetKey,
+          existingOfficial.direction
+        );
+        if (outcome) {
+          await redis.set("nq_bias:" + targetKey, {
+            ...existingOfficial,
+            outcome,
+          });
+        }
+      }
       const isOfficialSaved = existingOfficial.source === "live_pre_ny_0900";
       const calendar = includeCalendar ? await getCalendarSummaries() : undefined;
       return NextResponse.json({
         ...existingOfficial,
+        outcome,
         dateKey: targetKey,
         preNyTimePL: existingOfficial.preNyTimePL || preNyTimePL,
         lockedAfter1500: isOfficialSaved || afterPreNy,
@@ -721,6 +805,10 @@ export async function GET(req: NextRequest) {
     const isPreWindowPreview =
       !isCron && !isHistorical && !afterPreNy && !existingOfficial;
 
+    const outcome = isHistorical
+      ? await evaluateSessionOutcome(targetKey, analysis.direction)
+      : null;
+
     const payload = {
       updatedAt: new Date().toISOString(),
       dateKey: targetKey,
@@ -752,6 +840,7 @@ export async function GET(req: NextRequest) {
       trend,
       markets,
       headlinesCount: headlines.length,
+      outcome,
     };
 
     if (redis) {
