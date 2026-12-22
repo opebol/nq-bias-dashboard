@@ -113,7 +113,7 @@ function fmtPct(v: number | null) {
 
 export default function HomePage() {
   const todayKey = getTodayPL();
-  const [data, setData] = useState<BiasData null |>(null);
+  const [data, setData] = useState<BiasData | null>(null);
   const [calendarMap, setCalendarMap] = useState<Record<string, CalendarSummary>>({});
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
