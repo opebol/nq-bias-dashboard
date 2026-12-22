@@ -1,8 +1,8 @@
 {
   "crons": [
     {
-      "path": "/api/bias",
-      "schedule": "0 14 * * 1-5"
+      "path": "/api/bias?cron=1",
+      "schedule": "0 13,14 * * 1-5"
     }
   ]
 }
