@@ -164,7 +164,7 @@ export default function HomePage() {
       if (!res.ok) return;
       const json = await res.json();
       if (json.calendar) {
-        setCalendarMap(json.calendar);
+        setCalendarMap((prev) => ({ ...prev, ...json.calendar }));
       }
     } catch {
       // ignoruj
@@ -183,13 +183,28 @@ export default function HomePage() {
       const res = await fetch("/api/bias?" + params.toString(), {
         cache: "no-store",
       });
-      const json = await res.json();
+      const json: BiasData & { error?: string } = await res.json();
       if (!res.ok) {
         throw new Error(json.error || "Nie udało się pobrać biasu.");
       }
       setData(json);
-      if (json.calendar) {
-        setCalendarMap(json.calendar);
+
+      // Zawsze aktualizuj wpis tego dnia w lokalnym kalendarzu
+      if (json.dateKey) {
+        setCalendarMap((prev) => ({
+          ...prev,
+          ...(json.calendar || {}),
+          [json.dateKey!]: {
+            direction: json.direction,
+            bullishPercent: json.bullishPercent,
+            bearishPercent: json.bearishPercent,
+            confidencePercent: json.confidencePercent,
+            source: json.source,
+            outcome: json.outcome ?? null,
+          },
+        }));
+      } else if (json.calendar) {
+        setCalendarMap((prev) => ({ ...prev, ...json.calendar }));
       }
     } catch (err: any) {
       setError(err?.message || "Wystąpił błąd połączenia.");
@@ -212,19 +227,21 @@ export default function HomePage() {
   }
 
   function goToToday() {
-    syncCalendarViewToDate(todayKey);
-    loadBias(todayKey, calendarOpen);
+    const currentToday = getTodayPL();
+    setError(null);
+    syncCalendarViewToDate(currentToday);
+    loadBias(currentToday, true);
   }
 
   useEffect(() => {
-    loadBias(selectedDate, false);
+    loadBias(todayKey, true);
   }, []);
 
   useEffect(() => {
-    if (calendarOpen && Object.keys(calendarMap).length === 0) {
+    if (calendarOpen) {
       loadCalendarOnly();
     }
-  }, [calendarOpen, calendarMap]);
+  }, [calendarOpen]);
 
   const winRateStats = useMemo(() => {
     let hits = 0;
@@ -439,11 +456,7 @@ export default function HomePage() {
 
               <select
                 value={viewYear}
-                onChange={(e) => {
-                  const nextY = Number(e.target.value);
-                  setViewYear(nextY);
-                  if (nextY === MIN_YEAR && viewMonth < 0) setViewMonth(0);
-                }}
+                onChange={(e) => setViewYear(Number(e.target.value))}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white sm:px-3 sm:text-sm"
               >
                 {years.map((y) => (
@@ -692,8 +705,6 @@ export default function HomePage() {
                               }`
                             : data.source === "hourly_preview"
                             ? "PODGLĄD (MAX 1/H)"
-                            : data.source === "manual_override"
-                            ? "PRZELICZENIE RĘCZNE"
                             : `SYMULACJA 09:00 NY${
                                 data.preNyTimePL
                                   ? " (" + data.preNyTimePL + " PL)"
