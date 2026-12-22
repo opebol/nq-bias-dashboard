@@ -246,7 +246,7 @@ async function fetchYahooJson(pathAndQuery: string): Promise<any | null> {
  */
 async function getOvernightContext(targetDate: string): Promise<OvernightData> {
   const endSec = getPreNy0900TimestampUtc(targetDate);
-  const startSec = endSec - 16 * 60 * 60; // 18:00 NY poprzedniego dnia + mały zapas
+  const startSec = endSec - 16 * 60 * 60;
 
   try {
     const json = await fetchYahooJson(
@@ -394,7 +394,7 @@ function computeQuantitativeBias(
     );
   }
 
-  const ratio = maxScore > 0 ? rawScore / maxScore : 0; // -1..+1
+  const ratio = maxScore > 0 ? rawScore / maxScore : 0;
   const baseBullishPercent = Math.max(
     15,
     Math.min(85, Math.round(50 + ratio * 30))
@@ -963,6 +963,35 @@ export async function GET(req: NextRequest) {
     if (mode === "calendar") {
       const calendar = await getCalendarSummaries();
       return NextResponse.json({ calendar });
+    }
+
+    if (mode === "clear") {
+      if (!redis) {
+        return NextResponse.json(
+          { error: "Brak połączenia z Redis." },
+          { status: 500 }
+        );
+      }
+
+      const dates = ((await redis.smembers("nq_bias_dates")) || []) as string[];
+      let deleted = 0;
+
+      for (const d of dates) {
+        await redis.del("nq_bias:" + d);
+        await redis.del("nq_bias_hourly_preview:" + d);
+        deleted++;
+      }
+
+      const todayKey = getTodayKey();
+      await redis.del("nq_bias:" + todayKey);
+      await redis.del("nq_bias_hourly_preview:" + todayKey);
+      await redis.del("nq_bias_dates");
+
+      return NextResponse.json({
+        cleared: true,
+        deletedDates: deleted,
+        todayCleared: todayKey,
+      });
     }
 
     const requestedDate = req.nextUrl.searchParams.get("date");
