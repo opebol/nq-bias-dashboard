@@ -10,11 +10,11 @@
     },
     {
       "path": "/api/bias?cron=1&mode=settle&slot=settle_summer",
-      "schedule": "0 22 * * 1-5"
+      "schedule": "0 15 * * 1-5"
     },
     {
       "path": "/api/bias?cron=1&mode=settle&slot=settle_winter",
-      "schedule": "0 23 * * 1-5"
+      "schedule": "0 16 * * 1-5"
     }
   ]
 }
