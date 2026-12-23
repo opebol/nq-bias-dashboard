@@ -419,7 +419,7 @@ function computeQuantitativeBias(
 }
 
 /**
- * Liczy wynik WYŁĄCZNIE dla sesji NY: 09:30 NY (open) -> 16:00 NY (close) na MNQ=F.
+ * Liczy wynik WYŁĄCZNIE dla porannej sesji NY: 09:30 NY (open) -> 11:00 NY (close) na MNQ=F.
  * Najpierw próbuje świece 30m, a jeśli ich brakuje — fallback na 1h.
  */
 async function evaluateSessionOutcome(
@@ -427,7 +427,7 @@ async function evaluateSessionOutcome(
   biasDirection: "BULLISH" | "BEARISH" | "NEUTRAL / RANGE"
 ): Promise<NullableOutcome> {
   const startSec = getPreNy0900TimestampUtc(dateKey) - 60 * 60;
-  const endSec = getPreNy0900TimestampUtc(dateKey) + 12 * 60 * 60;
+  const endSec = getPreNy0900TimestampUtc(dateKey) + 5 * 60 * 60;
 
   const intervals: ("30m" | "1h")[] = ["30m", "1h"];
 
@@ -452,7 +452,7 @@ async function evaluateSessionOutcome(
       const closes: (number | null)[] = quote.close || [];
 
       let open0930: number | null = null;
-      let close1600: number | null = null;
+      let close1100: number | null = null;
 
       for (let i = 0; i < ts.length; i++) {
         const dateStr = new Date(ts[i] * 1000).toLocaleDateString("sv-SE", {
@@ -468,16 +468,16 @@ async function evaluateSessionOutcome(
           if (hhmm === "09:30" && typeof o === "number" && o > 0) {
             open0930 = Number(o.toFixed(2));
           }
-          if (hhmm === "15:30" && typeof c === "number" && c > 0) {
-            close1600 = Number(c.toFixed(2));
+          if (hhmm === "10:30" && typeof c === "number" && c > 0) {
+            close1100 = Number(c.toFixed(2));
           }
           if (
-            hhmm === "16:00" &&
-            close1600 === null &&
+            hhmm === "11:00" &&
+            close1100 === null &&
             typeof o === "number" &&
             o > 0
           ) {
-            close1600 = Number(o.toFixed(2));
+            close1100 = Number(o.toFixed(2));
           }
         } else {
           if (
@@ -488,36 +488,32 @@ async function evaluateSessionOutcome(
           ) {
             open0930 = Number(o.toFixed(2));
           }
-          if (
-            (hhmm === "15:00" || hhmm === "15:30") &&
-            typeof c === "number" &&
-            c > 0
-          ) {
-            close1600 = Number(c.toFixed(2));
+          if (hhmm === "10:00" && typeof c === "number" && c > 0) {
+            close1100 = Number(c.toFixed(2));
           }
           if (
-            hhmm === "16:00" &&
-            close1600 === null &&
+            hhmm === "11:00" &&
+            close1100 === null &&
             typeof o === "number" &&
             o > 0
           ) {
-            close1600 = Number(o.toFixed(2));
+            close1100 = Number(o.toFixed(2));
           }
         }
       }
 
-      if (open0930 !== null && close1600 !== null && open0930 > 0) {
+      if (open0930 !== null && close1100 !== null && open0930 > 0) {
         const changePercent = Number(
-          (((close1600 - open0930) / open0930) * 100).toFixed(2)
+          (((close1100 - open0930) / open0930) * 100).toFixed(2)
         );
         const actualDirection: SessionOutcome["actualDirection"] =
-          close1600 > open0930 ? "UP" : close1600 < open0930 ? "DOWN" : "FLAT";
+          close1100 > open0930 ? "UP" : close1100 < open0930 ? "DOWN" : "FLAT";
 
         let isHit: boolean | null = null;
         if (biasDirection === "BULLISH") {
-          isHit = close1600 > open0930;
+          isHit = close1100 > open0930;
         } else if (biasDirection === "BEARISH") {
-          isHit = close1600 < open0930;
+          isHit = close1100 < open0930;
         }
 
         return {
@@ -525,7 +521,7 @@ async function evaluateSessionOutcome(
           changePercent,
           isHit,
           open0930,
-          close1600,
+          close1600: close1100,
         };
       }
     } catch {
@@ -941,10 +937,10 @@ export async function GET(req: NextRequest) {
 
       if (mode === "settle") {
         const hourNY = getHourInZone(new Date(), NY_TZ);
-        if (hourNY !== 18) {
+        if (hourNY !== 11) {
           return NextResponse.json({
             skipped: true,
-            reason: `Settle czeka na 18:00 NY (obecnie ${hourNY}:xx NY).`,
+            reason: `Settle czeka na 11:00 NY (obecnie ${hourNY}:xx NY).`,
           });
         }
         const settled = await settlePastOutcomes();
@@ -1103,14 +1099,14 @@ export async function GET(req: NextRequest) {
 
     const knownEventsForPrompt = KNOWN_MACRO_EVENTS[targetKey] || [];
     const headlinesText = isHistorical
-      ? `- Analiza historyczna dla daty ${targetKey} na moment 09:00 czasu NY (ok. ${preNyTimePL} czasu PL, 30 min przed otwarciem sesji NY 09:30-16:00). Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później.`
+      ? `- Analiza historyczna dla daty ${targetKey} na moment 09:00 czasu NY (ok. ${preNyTimePL} czasu PL, 30 min przed otwarciem porannej sesji NY 09:30-11:00). Brak archiwalnych RSS. NIE używaj wiedzy o tym, jak zamknął się ten dzień ani co wydarzyło się później.`
       : headlines.length
       ? headlines.map((h) => "- " + h).join("\n")
       : "- Brak nagłówków RSS (bazuj na korelacjach i trendzie)";
 
     const prompt = [
       "Jesteś analitykiem makroekonomicznym i rynkowym specjalizującym się WYŁĄCZNIE w Micro E-mini Nasdaq 100 (MNQ).",
-      `Oceń GŁÓWNY bias dla SESJI NOWOJORSKIEJ (09:30-16:00 NY) na MNQ na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
+      `Oceń GŁÓWNY bias dla PORANNEJ SESJI NOWOJORSKIEJ (09:30-11:00 NY) na MNQ na dzień ${targetKey} na moment 09:00 NY (ok. ${preNyTimePL} PL).`,
       "",
       "BAZOWY SCORING ILOŚCIOWY (KOTWICA — nie odchodź od niego o więcej niż ±15% bez silnego powodu w newsach):",
       JSON.stringify(scoring, null, 2),
