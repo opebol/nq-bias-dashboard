@@ -337,7 +337,7 @@ export default function HomePage() {
             MNQ Macro Bias Dashboard
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Sesja NY 09:30–16:00 (MNQ) • Zapis 09:00 NY • Rozliczenie WR% o 18:00 NY
+            Sesja NY 09:30–11:00 (MNQ) • Zapis 09:00 NY • Rozliczenie WR% o 11:00 NY
           </p>
         </div>
 
