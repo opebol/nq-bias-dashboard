@@ -5,9 +5,9 @@ import { SPREADSHEET_SETUPS } from "../../data/journalSeed";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type TradeOutcome = "WIN" | "LOSS" | "BE";
+export type TradeOutcome = "WIN" | "LOSS" | "BE";
 
-type TradeEntry = {
+export type TradeEntry = {
   id: string;
   year: 2026 | 2027;
   month: string;
@@ -18,7 +18,7 @@ type TradeEntry = {
   notes?: string;
 };
 
-type AccountTypeSetting = {
+export type AccountTypeSetting = {
   id: string;
   name: string;
   profitSplitPct: number;
@@ -26,7 +26,7 @@ type AccountTypeSetting = {
   consistencyLimitPct: number;
 };
 
-type AccountEntry = {
+export type AccountEntry = {
   id: string;
   accountType: string;
   consistencyLimitPct: number;
@@ -36,7 +36,7 @@ type AccountEntry = {
   alert: string;
 };
 
-type PayoutEntry = {
+export type PayoutEntry = {
   id: string;
   accountId: string;
   date: string;
@@ -47,7 +47,7 @@ type PayoutEntry = {
   invoice?: string;
 };
 
-type JournalState = {
+export type JournalState = {
   defaultTaxRatePct: number;
   setups: string[];
   accountTypes: AccountTypeSetting[];
@@ -57,7 +57,7 @@ type JournalState = {
   updatedAt: string;
 };
 
-type MistakeAnalysis = {
+export type MistakeAnalysis = {
   summary: string;
   topMistakes: string[];
   setupActions: string[];
