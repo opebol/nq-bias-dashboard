@@ -280,10 +280,14 @@ export async function POST(req: Request) {
 
       const rawModel = cleanEnvValue(process.env.GEMINI_MODEL || "gemini-2.5-flash")
         .replace(/^models\//i, "");
-      const cleanModel = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : "gemini-2.5-flash";
-      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){cleanModel}:generateContent`;
+      const cleanModel = /^[a-zA-Z0-9._-]+$/.test(rawModel)
+        ? rawModel
+        : "gemini-2.5-flash";
 
-      const geminiRes = await fetch(endpoint, {
+      const geminiUrl = new URL("[https://generativelanguage.googleapis.com](https://generativelanguage.googleapis.com)");
+      geminiUrl.pathname = `/v1beta/models/${cleanModel}:generateContent`;
+
+      const geminiRes = await fetch(geminiUrl.toString(), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
