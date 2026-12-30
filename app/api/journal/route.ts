@@ -300,23 +300,43 @@ export async function POST(req: Request) {
         ? rawModel
         : "gemini-2.5-flash";
 
-      const baseEndpoint = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)";
-      const geminiEndpoint = `${baseEndpoint}${cleanModel}:generateContent`;
+      const geminiEndpoint =
+        "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" +
+        cleanModel +
+        ":generateContent";
 
-      const geminiRes = await fetch(geminiEndpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.3,
+      let geminiRes: Response;
+      try {
+        const requestObj = new Request(geminiEndpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
           },
-        }),
-      });
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.3,
+            },
+          }),
+        });
+        geminiRes = await fetch(requestObj);
+      } catch (fetchErr: unknown) {
+        const cause =
+          fetchErr instanceof Error && "cause" in fetchErr
+            ? String((fetchErr as { cause?: unknown }).cause)
+            : "";
+        return NextResponse.json(
+          {
+            error:
+              (fetchErr instanceof Error ? fetchErr.message : "Błąd fetch do Gemini.") +
+              (cause ? ` (cause: ${cause})` : "") +
+              ` [endpoint=${geminiEndpoint}]`,
+          },
+          { status: 502 }
+        );
+      }
 
       const geminiJson = await geminiRes.json();
       if (!geminiRes.ok) {
