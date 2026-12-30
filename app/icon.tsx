@@ -41,7 +41,7 @@ export default function Icon() {
             color: "#94a3b8",
           }}
         >
-          BIAS
+          DASH
         </div>
       </div>
     ),
