@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import https from "node:https";
 import { Redis } from "@upstash/redis";
 import * as journalSeed from "../../data/journalSeed";
 
@@ -217,6 +218,48 @@ function extractJsonObject(raw: string): string {
   return trimmed;
 }
 
+function postGeminiHttps(
+  model: string,
+  apiKey: string,
+  payload: unknown
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = https.request(
+      {
+        hostname: "generativelanguage.googleapis.com",
+        port: 443,
+        path: `/v1beta/models/${model}:generateContent`,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body),
+          "x-goog-api-key": apiKey,
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let parsed: Record<string, unknown> = {};
+          try {
+            parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+          } catch {
+            parsed = { error: { message: text || "Niepoprawny JSON z Gemini." } };
+          }
+          const status = res.statusCode || 500;
+          resolve({ ok: status >= 200 && status < 300, status, data: parsed });
+        });
+      }
+    );
+
+    req.on("error", (err) => reject(err));
+    req.write(body);
+    req.end();
+  });
+}
+
 export async function GET() {
   try {
     const state = await readState();
@@ -300,54 +343,26 @@ export async function POST(req: Request) {
         ? rawModel
         : "gemini-2.5-flash";
 
-      const geminiEndpoint =
-        "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)" +
-        cleanModel +
-        ":generateContent";
+      const geminiRes = await postGeminiHttps(cleanModel, apiKey, {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.3,
+        },
+      });
 
-      let geminiRes: Response;
-      try {
-        const requestObj = new Request(geminiEndpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.3,
-            },
-          }),
-        });
-        geminiRes = await fetch(requestObj);
-      } catch (fetchErr: unknown) {
-        const cause =
-          fetchErr instanceof Error && "cause" in fetchErr
-            ? String((fetchErr as { cause?: unknown }).cause)
-            : "";
-        return NextResponse.json(
-          {
-            error:
-              (fetchErr instanceof Error ? fetchErr.message : "Błąd fetch do Gemini.") +
-              (cause ? ` (cause: ${cause})` : "") +
-              ` [endpoint=${geminiEndpoint}]`,
-          },
-          { status: 502 }
-        );
-      }
-
-      const geminiJson = await geminiRes.json();
       if (!geminiRes.ok) {
+        const errObj = geminiRes.data?.error as { message?: string } | undefined;
         return NextResponse.json(
-          { error: geminiJson?.error?.message || "Błąd Gemini API." },
+          { error: errObj?.message || `Błąd Gemini API (HTTP ${geminiRes.status}).` },
           { status: 502 }
         );
       }
 
-      const rawText: string | undefined =
-        geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const candidates = geminiRes.data?.candidates as
+        | Array<{ content?: { parts?: Array<{ text?: string }> } }>
+        | undefined;
+      const rawText = candidates?.[0]?.content?.parts?.[0]?.text;
       if (!rawText) {
         return NextResponse.json(
           { error: "Gemini zwrócił pustą odpowiedź." },
