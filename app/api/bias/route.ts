@@ -38,6 +38,14 @@ const KNOWN_MACRO_EVENTS: Record<string, string[]> = {
 
 const WARSAW_TZ = "Europe/Warsaw";
 
+type SearchSnippet = {
+  query: string;
+  title: string;
+  url: string;
+  snippet: string;
+  datePublished?: string;
+};
+
 function isValidDateKey(value: string | null): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
@@ -98,6 +106,89 @@ async function generateWithFallback(
   }
 
   throw lastError || new Error("Żaden model AI z listy nie był dostępny.");
+}
+
+async function searchLangSearchQuery(
+  apiKey: string,
+  query: string,
+  freshness: "oneDay" | "oneWeek" | "noLimit" = "oneWeek"
+): Promise<SearchSnippet[]> {
+  try {
+    const res = await fetch("[https://api.langsearch.com/v1/web-search](https://api.langsearch.com/v1/web-search)", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        query,
+        freshness,
+        summary: true,
+        count: 5,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) return [];
+    const json = await res.json();
+    const values: any[] = json?.data?.webPages?.value || [];
+
+    return values.slice(0, 4).map((item) => ({
+      query,
+      title: String(item?.name || ""),
+      url: String(item?.url || ""),
+      snippet: String(item?.summary || item?.snippet || "").slice(0, 320),
+      datePublished: item?.datePublished ? String(item.datePublished) : undefined,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function getLangSearchContext(
+  targetKey: string,
+  isHistorical: boolean
+): Promise<{ results: SearchSnippet[]; used: boolean }> {
+  const apiKey = process.env.LANGSEARCH_API_KEY;
+  if (!apiKey) {
+    return { results: [], used: false };
+  }
+
+  const queries: { q: string; freshness: "oneDay" | "oneWeek" | "noLimit" }[] = [
+    {
+      q: `CME futures Nasdaq MNQ trading hours holiday early close ${targetKey}`,
+      freshness: isHistorical ? "noLimit" : "oneWeek",
+    },
+    {
+      q: `US economic calendar CPI PPI FOMC NFP jobless claims ${targetKey}`,
+      freshness: isHistorical ? "noLimit" : "oneWeek",
+    },
+    {
+      q: `US bank holiday stock market schedule ${targetKey}`,
+      freshness: isHistorical ? "noLimit" : "oneWeek",
+    },
+  ];
+
+  const batches = await Promise.all(
+    queries.map((item) => searchLangSearchQuery(apiKey, item.q, item.freshness))
+  );
+
+  const flat = batches.flat();
+  const seen = new Set<string>();
+  const deduped: SearchSnippet[] = [];
+
+  for (const r of flat) {
+    const key = r.url || r.title;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(r);
+  }
+
+  return {
+    results: deduped.slice(0, 12),
+    used: deduped.length > 0,
+  };
 }
 
 async function getHeadlines() {
@@ -173,27 +264,46 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const headlines = isHistorical ? [] : await getHeadlines();
+    const [headlines, langSearch] = await Promise.all([
+      isHistorical ? Promise.resolve([]) : getHeadlines(),
+      getLangSearchContext(targetKey, isHistorical),
+    ]);
+
     const knownEvents = KNOWN_MACRO_EVENTS[targetKey] || [];
     const ai = new GoogleGenAI({ apiKey });
+
+    const searchText = langSearch.results.length
+      ? langSearch.results
+          .map(
+            (r, idx) =>
+              `[${idx + 1}] ${r.title}${
+                r.datePublished ? ` (${r.datePublished})` : ""
+              }\nURL: ${r.url}\nOpis: ${r.snippet}`
+          )
+          .join("\n\n")
+      : "- Brak wyników z LangSearch (sprawdź LANGSEARCH_API_KEY lub użyj RSS)";
 
     const prompt = [
       "Jesteś asystentem tradera kontraktów futures MNQ (Micro E-mini Nasdaq 100).",
       `Sprawdź warunki sesji i ryzyka kalendarzowe na dzień: ${targetKey}.`,
+      "Wykorzystaj WYŁĄCZNIE podane niżej wyniki wyszukiwania LangSearch, znane wydarzenia oraz nagłówki RSS. Nie zmyślaj godzin ani świąt.",
       "",
       "Znane wydarzenia makro na ten dzień (MUSISZ je uwzględnić w majorNews):",
       knownEvents.length ? JSON.stringify(knownEvents) : "[]",
       "",
-      "Aktualne nagłówki RSS (pomocniczo, dla kontekstu zmienności):",
+      "Wyniki wyszukiwania LangSearch:",
+      searchText,
+      "",
+      "Aktualne nagłówki RSS (pomocniczo):",
       headlines.length ? headlines.map((h) => "- " + h).join("\n") : "- Brak RSS",
       "",
       "Zasady odpowiedzi (odpowiadaj WYŁĄCZNIE po polsku, krótko i konkretnie):",
       '1. shouldTrade: "YES" (normalny dzień do tradingu), "CAUTION" (ostrożnie: np. CPI/PPI/FOMC/NFP, wczesne zamknięcie, okres międzyświąteczny 24-31 grudnia), albo "NO" (święto bankowe w USA / zamknięta giełda).',
-      "2. tradeVerdictTitle: krótki nagłówek 2-5 słów, np. \"Można normalnie tradować\", \"Ostrożnie — wczesne zamknięcie\" lub \"Nie traduj — Bank Holiday\".",
+      '2. tradeVerdictTitle: krótki nagłówek 2-5 słów, np. "Można normalnie tradować", "Ostrożnie — wczesne zamknięcie" lub "Nie traduj — Bank Holiday".',
       "3. tradeReason: 1-2 konkretne zdania, DLACZEGO i jak się zachować (np. jeśli sesja zamyka się wcześniej o 19:15 PL, napisz wprost: po 18:00 już nie szukaj pozycji; jeśli jest FOMC/CPI, napisz, żeby nie wchodzić 15 min przed publikacją; jeśli jest końcówka grudnia, wspomnij o niższej płynności).",
       "4. isBankHoliday: true jeśli w USA jest święto bankowe (giełda zamknięta lub skrócona sesja).",
       '5. sessionClosePL: godzina zamknięcia sesji MNQ w czasie polskim (PL). Standardowo "23:00 PL (Standardowo)" zimą CET (albo "22:00 PL" przy krótkim rozjeździe DST). W dni skróconej sesji podaj dokładną godzinę w PL, np. "19:15 PL (Wczesne zamknięcie)".',
-      "6. avoidWindowPL: krótka informacja, kiedy odpuścić trading tego dnia, np. \"14:15–14:45 PL (CPI)\", \"Po 18:00 PL\", \"Cały dzień\" albo \"Brak — standardowe godziny\".",
+      '6. avoidWindowPL: krótka informacja, kiedy odpuścić trading tego dnia, np. "14:15–14:45 PL (CPI)", "Po 18:00 PL", "Cały dzień" albo "Brak — standardowe godziny".',
       '7. majorNews: tablica stringów z kluczowymi publikacjami makro dla USD/MNQ na ten dzień (CPI, PPI, FOMC, NFP, Initial Jobless Claims, wystąpienia Powella). Każdy wpis z godziną, np. "14:30 PL (08:30 ET) — CPI r/r". Jeśli brak, zwróć [].',
     ].join("\n");
 
@@ -240,6 +350,7 @@ export async function GET(req: NextRequest) {
       dateKey: targetKey,
       updatedAt: new Date().toISOString(),
       modelUsed,
+      searchSource: langSearch.used ? "LangSearch + RSS" : "RSS",
       shouldTrade: parsed.shouldTrade,
       tradeVerdictTitle: parsed.tradeVerdictTitle,
       tradeReason: parsed.tradeReason,
@@ -250,7 +361,11 @@ export async function GET(req: NextRequest) {
     };
 
     if (redis) {
-      await redis.set(cacheKey, payload, isHistorical ? undefined : { ex: 14400 });
+      await redis.set(
+        cacheKey,
+        payload,
+        isHistorical ? undefined : { ex: 14400 }
+      );
       await redis.sadd("mnq_session_dates", targetKey);
     }
 
