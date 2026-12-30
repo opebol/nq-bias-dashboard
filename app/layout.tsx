@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "NQ Macro Bias Dashboard",
-  description: "Główny procentowy bias dla Nasdaq 100 (NQ) oparty o makro, korelacje i Gemini AI.",
+  title: "NQ Dashboard",
+  description:
+    "NQ Dashboard: czy dzisiaj tradować MNQ, Bank Holiday, godzina zamknięcia i kluczowe newsy makro.",
 };
 
 export default function RootLayout({
