@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { Redis } from "@upstash/redis";
-import { GoogleGenAI } from "@google/genai";
-import { SPREADSHEET_SETUPS } from "@/app/data/journalSeed";
+import { SPREADSHEET_SETUPS } from "../../data/journalSeed";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -104,9 +103,7 @@ function normalizeState(raw: Partial<JournalState> | null | undefined): JournalS
       ? Number(raw.defaultTaxRatePct)
       : base.defaultTaxRatePct,
     setups: Array.isArray(raw.setups)
-      ? raw.setups
-          .map((s) => String(s).trim().toLowerCase())
-          .filter(Boolean)
+      ? raw.setups.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
       : base.setups,
     accountTypes: Array.isArray(raw.accountTypes) ? raw.accountTypes : base.accountTypes,
     accounts: Array.isArray(raw.accounts) ? raw.accounts : base.accounts,
@@ -152,7 +149,6 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    // 1) Analiza AI wyłącznie przez Gemini (bez internetu / bez LangSearch)
     if (body?.action === "analyze_mistakes") {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
@@ -196,33 +192,43 @@ export async function POST(req: Request) {
         JSON.stringify(compactTrades),
         "",
         "Zwróć WYŁĄCZNIE poprawny obiekt JSON w formacie:",
-        `{`,
-        `  "summary": "zwięzłe podsumowanie wyników i jakości egzekucji (po polsku)",`,
-        `  "topMistakes": ["konkretny błąd 1", "konkretny błąd 2", "..."],`,
-        `  "setupActions": ["konkretna korekta dla setupu 1", "..."],`,
-        `  "nextSessionRules": ["prosta, mierzalna zasada na kolejną sesję 1", "..."]`,
-        `}`,
+        `{"summary":"...","topMistakes":["..."],"setupActions":["..."],"nextSessionRules":["..."]}`,
       ].join("\n");
 
-      const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.3,
-        },
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        GEMINI_MODEL
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const geminiRes = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.3,
+          },
+        }),
       });
 
-      const text = response.text?.trim();
-      if (!text) {
+      const geminiJson = await geminiRes.json();
+      if (!geminiRes.ok) {
+        return NextResponse.json(
+          { error: geminiJson?.error?.message || "Błąd Gemini API." },
+          { status: 502 }
+        );
+      }
+
+      const rawText: string | undefined =
+        geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
         return NextResponse.json(
           { error: "Gemini zwrócił pustą odpowiedź." },
           { status: 502 }
         );
       }
 
-      const analysis = JSON.parse(text) as MistakeAnalysis;
+      const analysis = JSON.parse(rawText) as MistakeAnalysis;
 
       return NextResponse.json({
         analysis: {
@@ -236,7 +242,6 @@ export async function POST(req: Request) {
       });
     }
 
-    // 2) Standardowy zapis całego stanu journala (w tym setups, accounts, accountTypes, payouts, trades)
     const current = await readState();
     const merged: JournalState = {
       defaultTaxRatePct: Number.isFinite(Number(body?.defaultTaxRatePct))
