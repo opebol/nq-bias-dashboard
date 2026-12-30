@@ -65,7 +65,6 @@ export type MistakeAnalysis = {
 };
 
 const REDIS_KEY = "mnq:journal:state:v1";
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 class RedisConfigError extends Error {
   constructor() {
@@ -218,7 +217,7 @@ export async function POST(req: Request) {
     }
 
     if (body?.action === "analyze_mistakes") {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
       if (!apiKey) {
         return NextResponse.json(
           { error: "Brak GEMINI_API_KEY w zmiennych środowiskowych." },
@@ -263,13 +262,22 @@ export async function POST(req: Request) {
         `{"summary":"...","topMistakes":["..."],"setupActions":["..."],"nextSessionRules":["..."]}`,
       ].join("\n");
 
-      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
-        GEMINI_MODEL
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const cleanModel = (process.env.GEMINI_MODEL || "gemini-2.5-flash")
+        .trim()
+        .replace(/^models\//i, "");
 
-      const geminiRes = await fetch(endpoint, {
+      const url = new URL(
+        `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
+          cleanModel
+        )}:generateContent`
+      );
+
+      const geminiRes = await fetch(url.toString(), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: {
@@ -305,7 +313,7 @@ export async function POST(req: Request) {
           setupActions: Array.isArray(analysis.setupActions) ? analysis.setupActions : [],
           nextSessionRules: Array.isArray(analysis.nextSessionRules) ? analysis.nextSessionRules : [],
         },
-        modelUsed: GEMINI_MODEL,
+        modelUsed: cleanModel,
         analyzedCount: trades.length,
       });
     }
