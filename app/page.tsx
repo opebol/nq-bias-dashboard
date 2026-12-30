@@ -58,7 +58,7 @@ function shiftDateKey(dateKey: string, deltaDays: number): string {
 
 export default function HomePage() {
   const todayKey = getTodayPL();
-  const [data, setData] = useState<SessionData | null>(null);
+  const [data, setData] = useState<SessionData null |>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
 
@@ -80,11 +80,15 @@ export default function HomePage() {
     setLoading(true);
     setError(null);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
     try {
       const res = await fetch(
         "/api/bias?date=" + encodeURIComponent(clampedDate),
         {
           cache: "no-store",
+          signal: controller.signal,
         }
       );
       const json = await res.json();
@@ -93,8 +97,13 @@ export default function HomePage() {
       }
       setData(json);
     } catch (err: any) {
-      setError(err?.message || "Błąd połączenia z serwerem.");
+      setError(
+        err?.name === "AbortError"
+          ? "Przekroczono limit czasu (15s) przy pobieraniu danych sesji."
+          : err?.message || "Błąd połączenia z serwerem."
+      );
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
     }
   }
