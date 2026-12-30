@@ -121,12 +121,28 @@ function getRedis(): Redis | null {
   );
 
   if (!url && !token) return null;
-  if (!url.startsWith("https://") || !token) {
+  if (!url || !token) {
     throw new RedisConfigError(
-      `Niepoprawny format Upstash Redis URL/TOKEN (URL musi zaczynać się od https://, obecne: "${url.slice(0, 24)}").`
+      "Niekompletna konfiguracja Upstash Redis: brakuje URL lub TOKEN."
     );
   }
-  return new Redis({ url, token });
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new RedisConfigError(
+      `Redis URL invalid: "${url.slice(0, 32)}" nie jest poprawnym adresem URL.`
+    );
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new RedisConfigError(
+      `Redis URL invalid: protokół "${parsed.protocol}" nie jest obsługiwany (wymagane https://).`
+    );
+  }
+
+  return new Redis({ url: parsed.toString(), token });
 }
 
 function defaultState(): JournalState {
@@ -284,8 +300,17 @@ export async function POST(req: Request) {
         ? rawModel
         : "gemini-2.5-flash";
 
-      const geminiUrl = new URL("[https://generativelanguage.googleapis.com](https://generativelanguage.googleapis.com)");
-      geminiUrl.pathname = `/v1beta/models/${cleanModel}:generateContent`;
+      let geminiUrl: URL;
+      try {
+        geminiUrl = new URL(
+          `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){cleanModel}:generateContent`
+        );
+      } catch {
+        return NextResponse.json(
+          { error: `Gemini URL invalid dla modelu: "${cleanModel}".` },
+          { status: 500 }
+        );
+      }
 
       const geminiRes = await fetch(geminiUrl.toString(), {
         method: "POST",
