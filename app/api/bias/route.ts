@@ -3,7 +3,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import Parser from "rss-parser";
 import { Redis } from "@upstash/redis";
 
-const parser = new Parser();
+const parser = new Parser({ timeout: 3500 });
 
 const redisUrl =
   process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
@@ -21,14 +21,12 @@ const RSS_FEEDS = [
 ];
 
 const DEFAULT_MODELS = [
-  "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
 ];
 
-// Możesz tu dopisywać stałe wydarzenia makro na przyszłe daty
 const KNOWN_MACRO_EVENTS: Record<string, string[]> = {
   "2026-12-09": [
     "20:00 PL (14:00 ET) — FOMC / Decyzja Fed ws. stóp procentowych",
@@ -56,10 +54,6 @@ function getTodayKey() {
   });
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function cleanJsonText(raw: string): string {
   return raw
     .trim()
@@ -77,31 +71,21 @@ async function generateWithFallback(
   let lastError: any = null;
 
   for (const modelName of DEFAULT_MODELS) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: schema,
-          },
-        });
-        if (response.text) {
-          return { text: cleanJsonText(response.text), modelUsed: modelName };
-        }
-        throw new Error(`Model ${modelName} zwrócił pustą odpowiedź.`);
-      } catch (err: any) {
-        lastError = err;
-        const msg = String(err?.message || "");
-        if (msg.includes("404") || msg.includes("NOT_FOUND")) break;
-        const isTransient =
-          msg.includes("503") ||
-          msg.includes("UNAVAILABLE") ||
-          msg.includes("429");
-        if (!isTransient) break;
-        await sleep(attempt * 800);
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: schema,
+        },
+      });
+      if (response.text) {
+        return { text: cleanJsonText(response.text), modelUsed: modelName };
       }
+      throw new Error(`Model ${modelName} zwrócił pustą odpowiedź.`);
+    } catch (err: any) {
+      lastError = err;
     }
   }
 
@@ -124,21 +108,21 @@ async function searchLangSearchQuery(
         query,
         freshness,
         summary: true,
-        count: 5,
+        count: 4,
       }),
       cache: "no-store",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(4500),
     });
 
     if (!res.ok) return [];
     const json = await res.json();
     const values: any[] = json?.data?.webPages?.value || [];
 
-    return values.slice(0, 4).map((item) => ({
+    return values.slice(0, 3).map((item) => ({
       query,
       title: String(item?.name || ""),
       url: String(item?.url || ""),
-      snippet: String(item?.summary || item?.snippet || "").slice(0, 320),
+      snippet: String(item?.summary || item?.snippet || "").slice(0, 260),
       datePublished: item?.datePublished ? String(item.datePublished) : undefined,
     }));
   } catch {
@@ -155,23 +139,17 @@ async function getLangSearchContext(
     return { results: [], used: false };
   }
 
-  const queries: { q: string; freshness: "oneDay" | "oneWeek" | "noLimit" }[] = [
-    {
-      q: `CME futures Nasdaq MNQ trading hours holiday early close ${targetKey}`,
-      freshness: isHistorical ? "noLimit" : "oneWeek",
-    },
-    {
-      q: `US economic calendar CPI PPI FOMC NFP jobless claims ${targetKey}`,
-      freshness: isHistorical ? "noLimit" : "oneWeek",
-    },
-    {
-      q: `US bank holiday stock market schedule ${targetKey}`,
-      freshness: isHistorical ? "noLimit" : "oneWeek",
-    },
+  const freshness: "oneDay" | "oneWeek" | "noLimit" = isHistorical
+    ? "noLimit"
+    : "oneWeek";
+
+  const queries = [
+    `CME Nasdaq MNQ trading hours holiday early close ${targetKey}`,
+    `US economic calendar CPI PPI FOMC NFP jobless claims bank holiday ${targetKey}`,
   ];
 
   const batches = await Promise.all(
-    queries.map((item) => searchLangSearchQuery(apiKey, item.q, item.freshness))
+    queries.map((q) => searchLangSearchQuery(apiKey, q, freshness))
   );
 
   const flat = batches.flat();
@@ -186,7 +164,7 @@ async function getLangSearchContext(
   }
 
   return {
-    results: deduped.slice(0, 12),
+    results: deduped.slice(0, 8),
     used: deduped.length > 0,
   };
 }
@@ -196,8 +174,14 @@ async function getHeadlines() {
   await Promise.all(
     RSS_FEEDS.map(async (url) => {
       try {
-        const feed = await parser.parseURL(url);
-        for (const item of (feed.items || []).slice(0, 6)) {
+        const res = await fetch(url, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!res.ok) return;
+        const xml = await res.text();
+        const feed = await parser.parseString(xml);
+        for (const item of (feed.items || []).slice(0, 5)) {
           if (item.title) headlines.push(item.title);
         }
       } catch {
@@ -205,12 +189,23 @@ async function getHeadlines() {
       }
     })
   );
-  return headlines.slice(0, 14);
+  return headlines.slice(0, 10);
 }
 
 export async function GET(req: NextRequest) {
   try {
     const mode = req.nextUrl.searchParams.get("mode");
+    const isCron = req.nextUrl.searchParams.get("cron") === "1";
+
+    if (isCron) {
+      const cronSecret = process.env.CRON_SECRET;
+      if (cronSecret) {
+        const auth = req.headers.get("authorization");
+        if (auth !== `Bearer ${cronSecret}`) {
+          return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+      }
+    }
 
     if (mode === "clear") {
       if (!redis) {
@@ -264,10 +259,11 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const [headlines, langSearch] = await Promise.all([
-      isHistorical ? Promise.resolve([]) : getHeadlines(),
-      getLangSearchContext(targetKey, isHistorical),
-    ]);
+    const langSearch = await getLangSearchContext(targetKey, isHistorical);
+    const headlines =
+      !isHistorical && langSearch.results.length < 3
+        ? await getHeadlines()
+        : [];
 
     const knownEvents = KNOWN_MACRO_EVENTS[targetKey] || [];
     const ai = new GoogleGenAI({ apiKey });
@@ -281,12 +277,12 @@ export async function GET(req: NextRequest) {
               }\nURL: ${r.url}\nOpis: ${r.snippet}`
           )
           .join("\n\n")
-      : "- Brak wyników z LangSearch (sprawdź LANGSEARCH_API_KEY lub użyj RSS)";
+      : "- Brak wyników z LangSearch";
 
     const prompt = [
       "Jesteś asystentem tradera kontraktów futures MNQ (Micro E-mini Nasdaq 100).",
       `Sprawdź warunki sesji i ryzyka kalendarzowe na dzień: ${targetKey}.`,
-      "Wykorzystaj WYŁĄCZNIE podane niżej wyniki wyszukiwania LangSearch, znane wydarzenia oraz nagłówki RSS. Nie zmyślaj godzin ani świąt.",
+      "Bazuj na wynikach LangSearch, znanych wydarzeniach oraz nagłówkach RSS. Nie zmyślaj godzin ani świąt.",
       "",
       "Znane wydarzenia makro na ten dzień (MUSISZ je uwzględnić w majorNews):",
       knownEvents.length ? JSON.stringify(knownEvents) : "[]",
@@ -294,17 +290,17 @@ export async function GET(req: NextRequest) {
       "Wyniki wyszukiwania LangSearch:",
       searchText,
       "",
-      "Aktualne nagłówki RSS (pomocniczo):",
+      "Nagłówki RSS (pomocniczo):",
       headlines.length ? headlines.map((h) => "- " + h).join("\n") : "- Brak RSS",
       "",
-      "Zasady odpowiedzi (odpowiadaj WYŁĄCZNIE po polsku, krótko i konkretnie):",
-      '1. shouldTrade: "YES" (normalny dzień do tradingu), "CAUTION" (ostrożnie: np. CPI/PPI/FOMC/NFP, wczesne zamknięcie, okres międzyświąteczny 24-31 grudnia), albo "NO" (święto bankowe w USA / zamknięta giełda).',
-      '2. tradeVerdictTitle: krótki nagłówek 2-5 słów, np. "Można normalnie tradować", "Ostrożnie — wczesne zamknięcie" lub "Nie traduj — Bank Holiday".',
-      "3. tradeReason: 1-2 konkretne zdania, DLACZEGO i jak się zachować (np. jeśli sesja zamyka się wcześniej o 19:15 PL, napisz wprost: po 18:00 już nie szukaj pozycji; jeśli jest FOMC/CPI, napisz, żeby nie wchodzić 15 min przed publikacją; jeśli jest końcówka grudnia, wspomnij o niższej płynności).",
-      "4. isBankHoliday: true jeśli w USA jest święto bankowe (giełda zamknięta lub skrócona sesja).",
-      '5. sessionClosePL: godzina zamknięcia sesji MNQ w czasie polskim (PL). Standardowo "23:00 PL (Standardowo)" zimą CET (albo "22:00 PL" przy krótkim rozjeździe DST). W dni skróconej sesji podaj dokładną godzinę w PL, np. "19:15 PL (Wczesne zamknięcie)".',
-      '6. avoidWindowPL: krótka informacja, kiedy odpuścić trading tego dnia, np. "14:15–14:45 PL (CPI)", "Po 18:00 PL", "Cały dzień" albo "Brak — standardowe godziny".',
-      '7. majorNews: tablica stringów z kluczowymi publikacjami makro dla USD/MNQ na ten dzień (CPI, PPI, FOMC, NFP, Initial Jobless Claims, wystąpienia Powella). Każdy wpis z godziną, np. "14:30 PL (08:30 ET) — CPI r/r". Jeśli brak, zwróć [].',
+      "Zasady odpowiedzi (WYŁĄCZNIE po polsku, krótko i konkretnie):",
+      '1. shouldTrade: "YES" | "CAUTION" | "NO".',
+      '2. tradeVerdictTitle: krótki nagłówek 2-5 słów.',
+      "3. tradeReason: 1-2 konkretne zdania, DLACZEGO i jak się zachować.",
+      "4. isBankHoliday: true jeśli w USA jest święto bankowe / skrócona sesja.",
+      '5. sessionClosePL: godzina zamknięcia sesji MNQ w czasie PL (np. "23:00 PL (Standardowo)" lub "19:15 PL (Wczesne zamknięcie)").',
+      '6. avoidWindowPL: kiedy odpuścić trading (np. "14:15–14:45 PL (CPI)", "Po 18:00 PL", "Brak — standardowe godziny").',
+      '7. majorNews: tablica stringów z kluczowymi publikacjami makro i godziną (np. "14:30 PL (08:30 ET) — CPI r/r").',
     ].join("\n");
 
     const schema = {
@@ -350,7 +346,11 @@ export async function GET(req: NextRequest) {
       dateKey: targetKey,
       updatedAt: new Date().toISOString(),
       modelUsed,
-      searchSource: langSearch.used ? "LangSearch + RSS" : "RSS",
+      searchSource: langSearch.used
+        ? headlines.length
+          ? "LangSearch + RSS"
+          : "LangSearch"
+        : "RSS",
       shouldTrade: parsed.shouldTrade,
       tradeVerdictTitle: parsed.tradeVerdictTitle,
       tradeReason: parsed.tradeReason,
@@ -364,7 +364,7 @@ export async function GET(req: NextRequest) {
       await redis.set(
         cacheKey,
         payload,
-        isHistorical ? undefined : { ex: 14400 }
+        isHistorical ? undefined : { ex: 43200 }
       );
       await redis.sadd("mnq_session_dates", targetKey);
     }
