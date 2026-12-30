@@ -71,7 +71,7 @@ const NAV_TABS: { id: MainTab; label: string }[] = [
 export default function HomePage() {
   const todayKey = getTodayPL();
   const [tab, setTab] = useState<MainTab>("session");
-  const [data, setData] = useState<SessionData null |>(null);
+  const [data, setData] = useState<SessionData | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
 
@@ -202,7 +202,6 @@ export default function HomePage() {
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:py-8">
-      {/* Top Bar */}
       <header className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/80 bg-[#0d1320]/85 p-4 backdrop-blur sm:flex-row sm:items-center sm:px-5">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 ring-1 ring-emerald-500/30">
@@ -238,7 +237,6 @@ export default function HomePage() {
         </nav>
       </header>
 
-      {/* === TAB: SESJA (oryginalny Session Checker) === */}
       {tab === "session" && (
         <div className="mx-auto max-w-3xl space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -388,7 +386,9 @@ export default function HomePage() {
                 </div>
               )}
 
-              <section className={"rounded-2xl border p-5 sm:p-6 " + verdictStyle.card}>
+              <section
+                className={"rounded-2xl border p-5 sm:p-6 " + verdictStyle.card}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                     Czy dzisiaj tradować? ({data.dateKey})
@@ -419,7 +419,9 @@ export default function HomePage() {
                   <div
                     className={
                       "mt-1.5 text-base font-bold " +
-                      (data.isBankHoliday ? "text-amber-300" : "text-emerald-400")
+                      (data.isBankHoliday
+                        ? "text-amber-300"
+                        : "text-emerald-400")
                     }
                   >
                     {data.isBankHoliday
@@ -482,8 +484,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* === POZOSTAŁE ZAKŁADKI (Journal, Dashboard, Payouts, AI) === */}
-      {tab !== "session" && <JournalSection activeTab="{tab}"/>}
+      {tab !== "session" && <JournalSection activeTab={tab} />}
     </main>
   );
 }
