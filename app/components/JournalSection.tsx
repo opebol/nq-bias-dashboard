@@ -200,7 +200,7 @@ function EquityChart({
 }
 
 export default function JournalSection({ activeTab }: { activeTab: JournalTab }) {
-  const [state, setState] = useState<JournalState null |>(null);
+  const [state, setState] = useState<JournalState | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -209,14 +209,12 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [dashYear, setDashYear] = useState<"ALL" | 2026 | 2027>("ALL");
   const [payoutYear, setPayoutYear] = useState<2026 | 2027>(2026);
 
-  // Formularz trade'a (bez ręcznego WIN/LOSS/BE — liczy się z RR)
   const [tMonth, setTMonth] = useState("December");
   const [tDay, setTDay] = useState(String(new Date().getDate()));
   const [tSetup, setTSetup] = useState<string>(SPREADSHEET_SETUPS[0]);
   const [tRr, setTRr] = useState("3");
   const [tNotes, setTNotes] = useState("");
 
-  // Payouts
   const [pAccountId, setPAccountId] = useState("");
   const [pDate, setPDate] = useState(
     new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" })
@@ -227,7 +225,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [pTax, setPTax] = useState("19");
   const [pInvoice, setPInvoice] = useState("");
 
-  // Settings A / B / C
   const [defaultTaxInput, setDefaultTaxInput] = useState("19");
   const [atName, setAtName] = useState("");
   const [atSplit, setAtSplit] = useState("90");
@@ -241,10 +238,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [accMaxDaily, setAccMaxDaily] = useState("0");
   const [accPayouts, setAccPayouts] = useState("0");
 
-  // AI analiza
   const [aiYear, setAiYear] = useState<"ALL" | 2026 | 2027>(2026);
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiResult, setAiResult] = useState<MistakeAnalysis null |>(null);
+  const [aiResult, setAiResult] = useState<MistakeAnalysis | null>(null);
   const [aiMeta, setAiMeta] = useState<string | null>(null);
 
   async function loadJournal() {
@@ -258,8 +254,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const tax = String(json.defaultTaxRatePct ?? 19);
       setPTax(tax);
       setDefaultTaxInput(tax);
-    } catch (e: any) {
-      setErr(e?.message || "Nie udało się połączyć z API.");
+    } catch (e: unknown) {
+      const message =
+        e instanceof Error ? e.message : "Nie udało się połączyć z API.";
+      setErr(message);
     } finally {
       setLoading(false);
     }
@@ -282,8 +280,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         setMsg(toast);
         setTimeout(() => setMsg(null), 2200);
       }
-    } catch (e: any) {
-      setErr(e?.message || "Błąd zapisu.");
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : "Błąd zapisu.";
+      setErr(message);
     } finally {
       setSaving(false);
     }
@@ -569,8 +568,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       setAiMeta(
         `${json.modelUsed} • Przeanalizowano: ${json.analyzedCount} trade'ów`
       );
-    } catch (e: any) {
-      setErr(e?.message || "Błąd analizy AI.");
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : "Błąd analizy AI.";
+      setErr(message);
     } finally {
       setAiLoading(false);
     }
@@ -604,7 +604,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         </div>
       )}
 
-      {/* === DASHBOARD === */}
       {activeTab === "dashboard" && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -859,7 +858,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         </div>
       )}
 
-      {/* === TRADE LOG (2026 / 2027) === */}
       {(activeTab === "2026" || activeTab === "2027") &&
         (() => {
           const yearNum: 2026 | 2027 = activeTab === "2026" ? 2026 : 2027;
@@ -1047,10 +1045,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           );
         })()}
 
-      {/* === PAYOUTS & SETTINGS (arkuszowy układ A / B / C + Payouts) === */}
       {activeTab === "payouts" && (
         <div className="space-y-5">
-          {/* A. GENERAL SETTINGS */}
           <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1083,7 +1079,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             </div>
           </section>
 
-          {/* B. ACCOUNT TYPES & C. ACCOUNTS */}
           <div className="grid gap-5 lg:grid-cols-2">
             <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
               <div className="mb-3">
@@ -1294,7 +1289,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             </section>
           </div>
 
-          {/* PAYOUTS LEDGER */}
           <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1408,7 +1402,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <th className="py-2 text-right">Gross USD</th>
                     <th className="py-2 text-right">Split</th>
                     <th className="py-2 text-right">Share USD</th>
-                    <th className="py-2 text-right">Tax ({state?.defaultTaxRatePct}%)</th>
+                    <th className="py-2 text-right">
+                      Tax ({state?.defaultTaxRatePct}%)
+                    </th>
                     <th className="py-2 text-right">Final USD</th>
                     <th className="py-2 text-right">Final PLN</th>
                     <th className="py-2">Invoice</th>
@@ -1473,7 +1469,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         </div>
       )}
 
-      {/* === AI ANALIZA BŁĘDÓW === */}
       {activeTab === "ai" && (
         <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
