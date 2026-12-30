@@ -58,10 +58,39 @@ export type JournalState = {
   updatedAt: string;
 };
 
+export type MistakeItem = {
+  title: string;
+  severity: "HIGH" | "MEDIUM" | "LOW";
+  evidence: string;
+  fix: string;
+};
+
+export type SetupPlaybookItem = {
+  setup: string;
+  action: string;
+  rationale: string;
+  invalidation: string;
+};
+
+export type AnalysisMetricsSnapshot = {
+  tradesCount: number;
+  wins: number;
+  losses: number;
+  be: number;
+  winRatePct: number;
+  totalR: number;
+  avgR: number;
+  expectancyR: number;
+  weakestSetup: string;
+  strongestSetup: string;
+};
+
 export type MistakeAnalysis = {
   summary: string;
-  topMistakes: string[];
-  setupActions: string[];
+  headlineTakeaway: string;
+  metricsSnapshot: AnalysisMetricsSnapshot;
+  topMistakes: MistakeItem[];
+  setupActions: SetupPlaybookItem[];
   nextSessionRules: string[];
 };
 
@@ -314,6 +343,47 @@ async function callGeminiWithFallback(
   return lastResult;
 }
 
+function buildMetricsSnapshot(trades: TradeEntry[]): AnalysisMetricsSnapshot {
+  const tradesCount = trades.length;
+  const wins = trades.filter((t) => t.outcome === "WIN").length;
+  const losses = trades.filter((t) => t.outcome === "LOSS").length;
+  const be = trades.filter((t) => t.outcome === "BE").length;
+  const totalR = trades.reduce((sum, t) => sum + (Number(t.rr) || 0), 0);
+  const avgR = tradesCount > 0 ? totalR / tradesCount : 0;
+  const decided = wins + losses;
+  const winRatePct = decided > 0 ? (wins / decided) * 100 : 0;
+
+  const bySetup = new Map<string, { r: number; count: number }>();
+  for (const t of trades) {
+    const key = (t.setup || "unknown").trim().toLowerCase();
+    const prev = bySetup.get(key) || { r: 0, count: 0 };
+    bySetup.set(key, { r: prev.r + (Number(t.rr) || 0), count: prev.count + 1 });
+  }
+
+  const ranked = Array.from(bySetup.entries()).sort((a, b) => a[1].r - b[1].r);
+  const weakest = ranked[0];
+  const strongest = ranked[ranked.length - 1];
+
+  return {
+    tradesCount,
+    wins,
+    losses,
+    be,
+    winRatePct: Number(winRatePct.toFixed(1)),
+    totalR: Number(totalR.toFixed(2)),
+    avgR: Number(avgR.toFixed(2)),
+    expectancyR: Number(avgR.toFixed(2)),
+    weakestSetup: weakest ? `${weakest[0].toUpperCase()} (${weakest[1].r >= 0 ? "+" : ""}${weakest[1].r.toFixed(2)}R)` : "n/a",
+    strongestSetup: strongest ? `${strongest[0].toUpperCase()} (${strongest[1].r >= 0 ? "+" : ""}${strongest[1].r.toFixed(2)}R)` : "n/a",
+  };
+}
+
+function normalizeSeverity(value: unknown): "HIGH" | "MEDIUM" | "LOW" {
+  const upper = String(value || "").toUpperCase();
+  if (upper === "HIGH" || upper === "MEDIUM" || upper === "LOW") return upper;
+  return "MEDIUM";
+}
+
 export async function GET() {
   try {
     const state = await readState();
@@ -367,11 +437,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const totalR = trades.reduce((s, t) => s + (Number(t.rr) || 0), 0);
-      const wins = trades.filter((t) => t.outcome === "WIN").length;
-      const losses = trades.filter((t) => t.outcome === "LOSS").length;
-      const be = trades.filter((t) => t.outcome === "BE").length;
-
+      const metricsSnapshot = buildMetricsSnapshot(trades);
       const compactTrades = trades.map((t) => ({
         date: `${t.year}-${t.month}${t.day ? `-${t.day}` : ""}`,
         setup: t.setup,
@@ -381,14 +447,34 @@ export async function POST(req: Request) {
       }));
 
       const prompt = [
-        "Jesteś analitykiem tradingu futures MNQ (sesja NY, koncepcje ICT/SMC).",
-        "Przeanalizuj wyłącznie poniższe dane z journala użytkownika (nie szukaj niczego w internecie).",
-        `Podsumowanie liczbowe: trades=${trades.length}, W=${wins}, L=${losses}, BE=${be}, TotalR=${totalR.toFixed(2)}.`,
+        "Jesteś starszym analitykiem ryzyka i egzekucji dla tradera futures MNQ (sesja NY 09:30-16:00, ICT/SMC).",
+        "Przeanalizuj WYŁĄCZNIE poniższe dane z journala (zero szukania w sieci, zero ogólników).",
+        `Metryki: ${JSON.stringify(metricsSnapshot)}`,
         "Dane trade'ów (JSON):",
         JSON.stringify(compactTrades),
         "",
         "Zwróć WYŁĄCZNIE poprawny obiekt JSON w formacie:",
-        `{"summary":"...","topMistakes":["..."],"setupActions":["..."],"nextSessionRules":["..."]}`,
+        JSON.stringify({
+          headlineTakeaway: "Jedno konkretne zdanie podsumowujące główny wyciek R",
+          summary: "2-3 zdania rzeczowej diagnozy sesji i rozkładu setupów",
+          topMistakes: [
+            {
+              title: "Krótka nazwa błędu",
+              severity: "HIGH",
+              evidence: "Konkretne liczby/setup/notatki z danych",
+              fix: "Konkretna zmiana w egzekucji",
+            },
+          ],
+          setupActions: [
+            {
+              setup: "np. FVG / IFVG / BPR",
+              action: "Zwiększ selektywność / Ogranicz / Utrzymaj",
+              rationale: "Krótkie uzasadnienie z próby",
+              invalidation: "Warunek rezygnacji z trade'a",
+            },
+          ],
+          nextSessionRules: ["Reguła 1 przed otwarciem NY", "Reguła 2", "Reguła 3"],
+        }),
       ].join("\n");
 
       const rawModel = cleanEnvValue(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL)
@@ -401,7 +487,7 @@ export async function POST(req: Request) {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: "application/json",
-          temperature: 0.3,
+          temperature: 0.25,
         },
       });
 
@@ -424,15 +510,63 @@ export async function POST(req: Request) {
         );
       }
 
-      const analysis = JSON.parse(extractJsonObject(rawText)) as MistakeAnalysis;
+      const parsed = JSON.parse(extractJsonObject(rawText)) as Partial<MistakeAnalysis> & {
+        topMistakes?: Array<string | Partial<MistakeItem>>;
+        setupActions?: Array<string | Partial<SetupPlaybookItem>>;
+      };
+
+      const topMistakes: MistakeItem[] = Array.isArray(parsed.topMistakes)
+        ? parsed.topMistakes.map((item, idx) =>
+            typeof item === "string"
+              ? {
+                  title: `Błąd #${idx + 1}`,
+                  severity: "MEDIUM",
+                  evidence: "Wynika z rozkładu wyników w próbce.",
+                  fix: item,
+                }
+              : {
+                  title: String(item.title || `Błąd #${idx + 1}`),
+                  severity: normalizeSeverity(item.severity),
+                  evidence: String(item.evidence || ""),
+                  fix: String(item.fix || ""),
+                }
+          )
+        : [];
+
+      const setupActions: SetupPlaybookItem[] = Array.isArray(parsed.setupActions)
+        ? parsed.setupActions.map((item) =>
+            typeof item === "string"
+              ? {
+                  setup: "MNQ",
+                  action: "Aktualizacja",
+                  rationale: item,
+                  invalidation: "Brak potwierdzenia struktury sesji.",
+                }
+              : {
+                  setup: String(item.setup || "MNQ").toUpperCase(),
+                  action: String(item.action || "Dostosuj"),
+                  rationale: String(item.rationale || ""),
+                  invalidation: String(item.invalidation || ""),
+                }
+          )
+        : [];
+
+      const analysis: MistakeAnalysis = {
+        headlineTakeaway: String(
+          parsed.headlineTakeaway ||
+            `Próba ${metricsSnapshot.tradesCount} trade'ów: ${metricsSnapshot.totalR >= 0 ? "+" : ""}${metricsSnapshot.totalR}R (WR ${metricsSnapshot.winRatePct}%).`
+        ),
+        summary: String(parsed.summary || ""),
+        metricsSnapshot,
+        topMistakes,
+        setupActions,
+        nextSessionRules: Array.isArray(parsed.nextSessionRules)
+          ? parsed.nextSessionRules.map((r) => String(r))
+          : [],
+      };
 
       return NextResponse.json({
-        analysis: {
-          summary: String(analysis.summary || ""),
-          topMistakes: Array.isArray(analysis.topMistakes) ? analysis.topMistakes : [],
-          setupActions: Array.isArray(analysis.setupActions) ? analysis.setupActions : [],
-          nextSessionRules: Array.isArray(analysis.nextSessionRules) ? analysis.nextSessionRules : [],
-        },
+        analysis,
         modelUsed: geminiRes.modelUsed,
         analyzedCount: trades.length,
       });
