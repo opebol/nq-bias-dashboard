@@ -300,19 +300,10 @@ export async function POST(req: Request) {
         ? rawModel
         : "gemini-2.5-flash";
 
-      let geminiUrl: URL;
-      try {
-        geminiUrl = new URL(
-          `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){cleanModel}:generateContent`
-        );
-      } catch {
-        return NextResponse.json(
-          { error: `Gemini URL invalid dla modelu: "${cleanModel}".` },
-          { status: 500 }
-        );
-      }
+      const baseEndpoint = "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)";
+      const geminiEndpoint = `${baseEndpoint}${cleanModel}:generateContent`;
 
-      const geminiRes = await fetch(geminiUrl.toString(), {
+      const geminiRes = await fetch(geminiEndpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
