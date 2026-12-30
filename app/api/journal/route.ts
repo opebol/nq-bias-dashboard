@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { Redis } from "@upstash/redis";
-import { SPREADSHEET_SETUPS } from "../../data/journalSeed";
+import * as journalSeed from "../../data/journalSeed";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,6 +67,38 @@ export type MistakeAnalysis = {
 const REDIS_KEY = "mnq:journal:state:v1";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
+function getSeedSetups(): string[] {
+  const mod = journalSeed as unknown as Record<string, unknown>;
+  const candidates = [
+    mod.SPREADSHEET_SETUPS,
+    mod.DEFAULT_SETUPS,
+    mod.SEED_SETUPS,
+  ];
+  for (const c of candidates) {
+    if (Array.isArray(c) && c.length > 0) {
+      return c.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+    }
+  }
+  return ["bpr", "fvg", "ifvg", "ob", "oob", "rb", "cisd", "bos", "choch"];
+}
+
+function getSeedTrades(): TradeEntry[] {
+  const mod = journalSeed as unknown as Record<string, unknown>;
+  const candidates = [
+    mod.INITIAL_TRADES,
+    mod.SEED_TRADES_2026,
+    mod.SEED_TRADES,
+    mod.TRADES_2026,
+    mod.DEFAULT_TRADES,
+  ];
+  for (const c of candidates) {
+    if (Array.isArray(c) && c.length > 0) {
+      return c as TradeEntry[];
+    }
+  }
+  return [];
+}
+
 function getRedis(): Redis | null {
   const url = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -77,7 +109,7 @@ function getRedis(): Redis | null {
 function defaultState(): JournalState {
   return {
     defaultTaxRatePct: 19,
-    setups: [...SPREADSHEET_SETUPS],
+    setups: getSeedSetups(),
     accountTypes: [
       {
         id: "at-50k",
@@ -89,7 +121,7 @@ function defaultState(): JournalState {
     ],
     accounts: [],
     payouts: [],
-    trades: [],
+    trades: getSeedTrades(),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -117,6 +149,11 @@ async function readState(): Promise<JournalState> {
   const redis = getRedis();
   if (!redis) return defaultState();
   const data = await redis.get<JournalState>(REDIS_KEY);
+  if (data == null) {
+    const initial = defaultState();
+    await redis.set(REDIS_KEY, initial);
+    return initial;
+  }
   return normalizeState(data);
 }
 
@@ -148,6 +185,18 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+
+    if (body?.action === "seed_trades") {
+      const current = await readState();
+      const seedTrades = getSeedTrades();
+      const existingIds = new Set(current.trades.map((t) => t.id));
+      const mergedTrades = [
+        ...current.trades,
+        ...seedTrades.filter((t) => !existingIds.has(t.id)),
+      ];
+      const saved = await writeState({ ...current, trades: mergedTrades });
+      return NextResponse.json(saved);
+    }
 
     if (body?.action === "analyze_mistakes") {
       const apiKey = process.env.GEMINI_API_KEY;
