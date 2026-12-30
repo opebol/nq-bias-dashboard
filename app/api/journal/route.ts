@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Redis } from "@upstash/redis";
 import { GoogleGenAI, Type } from "@google/genai";
+import { SEED_TRADES_2026 } from "../../data/journalSeed";
 
 const redisUrl =
   process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
@@ -81,10 +82,17 @@ const DEFAULT_STATE: JournalState = {
       flagAfterPayouts: 3,
       consistencyLimitPct: 30,
     },
+    {
+      id: "150k-pa",
+      name: "150K PA",
+      profitSplitPct: 90,
+      flagAfterPayouts: 3,
+      consistencyLimitPct: 25,
+    },
   ],
   accounts: [],
   payouts: [],
-  trades: [],
+  trades: SEED_TRADES_2026,
   updatedAt: new Date().toISOString(),
 };
 
@@ -101,13 +109,20 @@ async function readState(): Promise<JournalState> {
   if (!redis) return DEFAULT_STATE;
   const raw = (await redis.get(JOURNAL_KEY)) as Partial<JournalState> | null;
   if (!raw) return DEFAULT_STATE;
+  const trades =
+    Array.isArray(raw.trades) && raw.trades.length > 0
+      ? raw.trades
+      : SEED_TRADES_2026;
   return {
     defaultTaxRatePct:
       typeof raw.defaultTaxRatePct === "number" ? raw.defaultTaxRatePct : 19,
-    accountTypes: Array.isArray(raw.accountTypes) ? raw.accountTypes : [],
+    accountTypes:
+      Array.isArray(raw.accountTypes) && raw.accountTypes.length > 0
+        ? raw.accountTypes
+        : DEFAULT_STATE.accountTypes,
     accounts: Array.isArray(raw.accounts) ? raw.accounts : [],
     payouts: Array.isArray(raw.payouts) ? raw.payouts : [],
-    trades: Array.isArray(raw.trades) ? raw.trades : [],
+    trades,
     updatedAt: raw.updatedAt || new Date().toISOString(),
   };
 }
@@ -147,7 +162,7 @@ export async function POST(req: NextRequest) {
 
       if (trades.length === 0) {
         return NextResponse.json(
-          { error: "Brak trade'ów do analizy. Najpierw dodaj wpisy w 2026 lub 2027." },
+          { error: "Brak trade'ów do analizy." },
           { status: 400 }
         );
       }
