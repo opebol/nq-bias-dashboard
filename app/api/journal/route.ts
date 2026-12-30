@@ -67,13 +67,18 @@ export type MistakeAnalysis = {
 const REDIS_KEY = "mnq:journal:state:v1";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
+class RedisConfigError extends Error {
+  constructor() {
+    super(
+      "Brak konfiguracji Upstash Redis (ustaw UPSTASH_REDIS_REST_URL oraz UPSTASH_REDIS_REST_TOKEN w Vercel Environment Variables i zrób Redeploy)."
+    );
+    this.name = "RedisConfigError";
+  }
+}
+
 function getSeedSetups(): string[] {
   const mod = journalSeed as unknown as Record<string, unknown>;
-  const candidates = [
-    mod.SPREADSHEET_SETUPS,
-    mod.DEFAULT_SETUPS,
-    mod.SEED_SETUPS,
-  ];
+  const candidates = [mod.SPREADSHEET_SETUPS, mod.DEFAULT_SETUPS, mod.SEED_SETUPS];
   for (const c of candidates) {
     if (Array.isArray(c) && c.length > 0) {
       return c.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
@@ -100,8 +105,14 @@ function getSeedTrades(): TradeEntry[] {
 }
 
 function getRedis(): Redis | null {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const url =
+    process.env.UPSTASH_REDIS_REST_URL ||
+    process.env.KV_REST_API_URL ||
+    process.env.UPSTASH_REDIS_KV_REST_API_URL;
+  const token =
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.KV_REST_API_TOKEN ||
+    process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
   if (!url || !token) return null;
   return new Redis({ url, token });
 }
@@ -164,10 +175,18 @@ async function writeState(state: JournalState): Promise<JournalState> {
   };
   const redis = getRedis();
   if (!redis) {
-    throw new Error("Brak konfiguracji Upstash Redis (UPSTASH_REDIS_REST_URL / TOKEN).");
+    throw new RedisConfigError();
   }
   await redis.set(REDIS_KEY, next);
   return next;
+}
+
+function extractJsonObject(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("```")) {
+    return trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  }
+  return trimmed;
 }
 
 export async function GET() {
@@ -244,7 +263,7 @@ export async function POST(req: Request) {
         `{"summary":"...","topMistakes":["..."],"setupActions":["..."],"nextSessionRules":["..."]}`,
       ].join("\n");
 
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
         GEMINI_MODEL
       )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
@@ -277,7 +296,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const analysis = JSON.parse(rawText) as MistakeAnalysis;
+      const analysis = JSON.parse(extractJsonObject(rawText)) as MistakeAnalysis;
 
       return NextResponse.json({
         analysis: {
@@ -311,6 +330,9 @@ export async function POST(req: Request) {
     const saved = await writeState(merged);
     return NextResponse.json(saved);
   } catch (e: unknown) {
+    if (e instanceof RedisConfigError) {
+      return NextResponse.json({ error: e.message }, { status: 503 });
+    }
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Błąd zapisu lub analizy journala." },
       { status: 500 }
