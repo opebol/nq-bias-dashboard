@@ -63,7 +63,7 @@ async function generateWithTimeout(
   modelName: string,
   prompt: string,
   schema: any,
-  timeoutMs = 6000
+  timeoutMs = 9000
 ): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -100,9 +100,16 @@ async function generateWithFallback(
 ): Promise<{ text: string; modelUsed: string }> {
   let lastError: any = null;
 
-  for (const modelName of DEFAULT_MODELS) {
+  for (const [index, modelName] of DEFAULT_MODELS.entries()) {
+    const timeoutMs = index === 0 ? 9000 : 8000;
     try {
-      const text = await generateWithTimeout(ai, modelName, prompt, schema, 6000);
+      const text = await generateWithTimeout(
+        ai,
+        modelName,
+        prompt,
+        schema,
+        timeoutMs
+      );
       return { text, modelUsed: modelName };
     } catch (err: any) {
       lastError = err;
