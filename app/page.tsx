@@ -58,7 +58,7 @@ function shiftDateKey(dateKey: string, deltaDays: number): string {
 
 export default function HomePage() {
   const todayKey = getTodayPL();
-  const [data, setData] = useState<SessionData null |>(null);
+  const [data, setData] = useState<SessionData | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
 
