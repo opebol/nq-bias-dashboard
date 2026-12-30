@@ -219,16 +219,16 @@ export default function HomePage() {
           </div>
         </div>
 
-        <nav className="flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-950/70 p-1">
+        <nav className="no-scrollbar -mx-1 flex min-w-0 items-center gap-1.5 overflow-x-auto rounded-2xl border border-emerald-500/15 bg-[#071312]/90 p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {NAV_TABS.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 tab === t.id
-                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30"
-                  : "text-slate-400 hover:bg-slate-800/60 hover:text-white"
+                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40"
+                  : "text-slate-300/80 hover:bg-white/5 hover:text-white"
               }`}
             >
               {t.label}
