@@ -66,6 +66,7 @@ export type MistakeAnalysis = {
 };
 
 const REDIS_KEY = "mnq:journal:state:v1";
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 class RedisConfigError extends Error {
   constructor(message?: string) {
@@ -337,11 +338,11 @@ export async function POST(req: Request) {
         `{"summary":"...","topMistakes":["..."],"setupActions":["..."],"nextSessionRules":["..."]}`,
       ].join("\n");
 
-      const rawModel = cleanEnvValue(process.env.GEMINI_MODEL || "gemini-2.5-flash")
+      const rawModel = cleanEnvValue(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL)
         .replace(/^models\//i, "");
       const cleanModel = /^[a-zA-Z0-9._-]+$/.test(rawModel)
         ? rawModel
-        : "gemini-2.5-flash";
+        : DEFAULT_GEMINI_MODEL;
 
       const geminiRes = await postGeminiHttps(cleanModel, apiKey, {
         contents: [{ parts: [{ text: prompt }] }],
