@@ -184,7 +184,7 @@ export default function HomePage() {
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-            MNQ Session Checker
+            NQ Dashboard
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
             Czy dzisiaj tradować • Bank Holiday • Zamknięcie • Kluczowe newsy makro
