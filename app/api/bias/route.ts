@@ -20,7 +20,12 @@ const RSS_FEEDS = [
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
-const DEFAULT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
+const DEFAULT_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-3.8-flash",
+];
 
 const KNOWN_MACRO_EVENTS: Record<string, string[]> = {
   "2026-12-09": [
@@ -63,7 +68,7 @@ async function generateWithTimeout(
   modelName: string,
   prompt: string,
   schema: any,
-  timeoutMs = 9000
+  timeoutMs = 7000
 ): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -97,11 +102,9 @@ async function generateWithFallback(
   ai: GoogleGenAI,
   prompt: string,
   schema: any
-): Promise<{ text: string; modelUsed: string }> {
-  let lastError: any = null;
-
+): Promise<{ text: string; modelUsed: string } | null> {
   for (const [index, modelName] of DEFAULT_MODELS.entries()) {
-    const timeoutMs = index === 0 ? 9000 : 8000;
+    const timeoutMs = index < 2 ? 7000 : 8000;
     try {
       const text = await generateWithTimeout(
         ai,
@@ -111,12 +114,11 @@ async function generateWithFallback(
         timeoutMs
       );
       return { text, modelUsed: modelName };
-    } catch (err: any) {
-      lastError = err;
+    } catch {
+      // Natychmiast przejdź do kolejnego modelu (503, 429, 404 lub timeout)
     }
   }
-
-  throw lastError || new Error("Żaden model AI nie odpowiedział na czas.");
+  return null;
 }
 
 async function searchLangSearchQuery(
@@ -200,6 +202,65 @@ async function getHeadlines() {
     })
   );
   return headlines.slice(0, 10);
+}
+
+function buildFallbackPayload(
+  targetKey: string,
+  knownEvents: string[],
+  langSearch: { results: SearchSnippet[]; used: boolean },
+  headlines: string[]
+) {
+  const rawText = [
+    ...langSearch.results.map((r) => `${r.title} ${r.snippet}`),
+    ...headlines,
+  ].join(" ");
+
+  const isHoliday = /\b(bank holiday|market closed|christmas|new year's day|thanksgiving|independence day|memorial day|labor day)\b/i.test(
+    rawText
+  );
+  const isEarlyClose = /\b(early close|half day|shortened session|1:00 p\.m\.|1:15 p\.m\.)\b/i.test(
+    rawText
+  );
+  const hasHighImpact =
+    knownEvents.length > 0 ||
+    /\b(CPI|PPI|FOMC|NFP|PAYROLLS|POWELL|JOBLESS CLAIMS)\b/i.test(rawText);
+
+  const shouldTrade: "YES" | "CAUTION" | "NO" = isHoliday
+    ? "NO"
+    : isEarlyClose || hasHighImpact
+    ? "CAUTION"
+    : "YES";
+
+  return {
+    dateKey: targetKey,
+    updatedAt: new Date().toISOString(),
+    modelUsed: "fallback-no-ai",
+    searchSource: langSearch.used
+      ? headlines.length
+        ? "LangSearch + RSS (bez AI)"
+        : "LangSearch (bez AI)"
+      : "RSS / Fallback (bez AI)",
+    shouldTrade,
+    tradeVerdictTitle: isHoliday
+      ? "Możliwe święto — sprawdź sesję"
+      : isEarlyClose
+      ? "Ostrożnie — możliwe wczesne zamknięcie"
+      : hasHighImpact
+      ? "Ostrożnie — wydarzenia makro"
+      : "Tryb awaryjny — AI przeciążone (503)",
+    tradeReason:
+      "Serwery Gemini zwróciły chwilowe przeciążenie (503), więc wynik jest tymczasowo z samych danych kalendarzowych / LangSearch. Odśwież za chwilę, żeby dociągnąć pełną analizę.",
+    isBankHoliday: isHoliday || isEarlyClose,
+    sessionClosePL: isEarlyClose
+      ? "Sprawdź wcześniejsze zamknięcie CME"
+      : "23:00 PL (Standardowo)",
+    avoidWindowPL: isHoliday
+      ? "Cały dzień"
+      : hasHighImpact
+      ? "Okolice publikacji makro"
+      : "Brak — standardowe godziny",
+    majorNews: knownEvents,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -341,13 +402,19 @@ export async function GET(req: NextRequest) {
       ],
     };
 
-    const { text: rawText, modelUsed } = await generateWithFallback(
-      ai,
-      prompt,
-      schema
-    );
-    const parsed = JSON.parse(rawText);
+    const aiResult = await generateWithFallback(ai, prompt, schema);
 
+    if (!aiResult) {
+      const fallback = buildFallbackPayload(
+        targetKey,
+        knownEvents,
+        langSearch,
+        headlines
+      );
+      return NextResponse.json({ ...fallback, cached: false });
+    }
+
+    const parsed = JSON.parse(aiResult.text);
     const mergedNews = Array.from(
       new Set([...knownEvents, ...(parsed.majorNews || [])])
     );
@@ -355,7 +422,7 @@ export async function GET(req: NextRequest) {
     const payload = {
       dateKey: targetKey,
       updatedAt: new Date().toISOString(),
-      modelUsed,
+      modelUsed: aiResult.modelUsed,
       searchSource: langSearch.used
         ? headlines.length
           ? "LangSearch + RSS"
