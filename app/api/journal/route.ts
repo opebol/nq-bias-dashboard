@@ -1,23 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { Redis } from "@upstash/redis";
-import { GoogleGenAI, Type } from "@google/genai";
-import { SEED_TRADES_2026 } from "../../data/journalSeed";
+import { GoogleGenAI } from "@google/genai";
+import { SPREADSHEET_SETUPS } from "@/app/data/journalSeed";
 
-const redisUrl =
-  process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
-const redisToken =
-  process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-const redis =
-  redisUrl && redisToken
-    ? new Redis({ url: redisUrl, token: redisToken })
-    : null;
+type TradeOutcome = "WIN" | "LOSS" | "BE";
 
-const JOURNAL_KEY = "nq_journal_v1";
-
-export type TradeOutcome = "WIN" | "LOSS" | "BE";
-
-export type TradeEntry = {
+type TradeEntry = {
   id: string;
   year: 2026 | 2027;
   month: string;
@@ -28,7 +19,7 @@ export type TradeEntry = {
   notes?: string;
 };
 
-export type AccountTypeSetting = {
+type AccountTypeSetting = {
   id: string;
   name: string;
   profitSplitPct: number;
@@ -36,7 +27,7 @@ export type AccountTypeSetting = {
   consistencyLimitPct: number;
 };
 
-export type AccountEntry = {
+type AccountEntry = {
   id: string;
   accountType: string;
   consistencyLimitPct: number;
@@ -46,7 +37,7 @@ export type AccountEntry = {
   alert: string;
 };
 
-export type PayoutEntry = {
+type PayoutEntry = {
   id: string;
   accountId: string;
   date: string;
@@ -57,8 +48,9 @@ export type PayoutEntry = {
   invoice?: string;
 };
 
-export type JournalState = {
+type JournalState = {
   defaultTaxRatePct: number;
+  setups: string[];
   accountTypes: AccountTypeSetting[];
   accounts: AccountEntry[];
   payouts: PayoutEntry[];
@@ -66,190 +58,207 @@ export type JournalState = {
   updatedAt: string;
 };
 
-const DEFAULT_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemini-3.6-flash",
-];
-
-const DEFAULT_STATE: JournalState = {
-  defaultTaxRatePct: 19,
-  accountTypes: [
-    {
-      id: "50k-eval",
-      name: "50K Eval / PA",
-      profitSplitPct: 90,
-      flagAfterPayouts: 3,
-      consistencyLimitPct: 30,
-    },
-    {
-      id: "150k-pa",
-      name: "150K PA",
-      profitSplitPct: 90,
-      flagAfterPayouts: 3,
-      consistencyLimitPct: 25,
-    },
-  ],
-  accounts: [],
-  payouts: [],
-  trades: SEED_TRADES_2026,
-  updatedAt: new Date().toISOString(),
+type MistakeAnalysis = {
+  summary: string;
+  topMistakes: string[];
+  setupActions: string[];
+  nextSessionRules: string[];
 };
 
-function cleanJsonText(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
+const REDIS_KEY = "mnq:journal:state:v1";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+
+function getRedis(): Redis | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return null;
+  return new Redis({ url, token });
+}
+
+function defaultState(): JournalState {
+  return {
+    defaultTaxRatePct: 19,
+    setups: [...SPREADSHEET_SETUPS],
+    accountTypes: [
+      {
+        id: "at-50k",
+        name: "50K Eval / PA",
+        profitSplitPct: 90,
+        flagAfterPayouts: 3,
+        consistencyLimitPct: 30,
+      },
+    ],
+    accounts: [],
+    payouts: [],
+    trades: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeState(raw: Partial<JournalState> | null | undefined): JournalState {
+  const base = defaultState();
+  if (!raw || typeof raw !== "object") return base;
+
+  return {
+    defaultTaxRatePct: Number.isFinite(Number(raw.defaultTaxRatePct))
+      ? Number(raw.defaultTaxRatePct)
+      : base.defaultTaxRatePct,
+    setups: Array.isArray(raw.setups)
+      ? raw.setups
+          .map((s) => String(s).trim().toLowerCase())
+          .filter(Boolean)
+      : base.setups,
+    accountTypes: Array.isArray(raw.accountTypes) ? raw.accountTypes : base.accountTypes,
+    accounts: Array.isArray(raw.accounts) ? raw.accounts : base.accounts,
+    payouts: Array.isArray(raw.payouts) ? raw.payouts : base.payouts,
+    trades: Array.isArray(raw.trades) ? raw.trades : base.trades,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+  };
 }
 
 async function readState(): Promise<JournalState> {
-  if (!redis) return DEFAULT_STATE;
-  const raw = (await redis.get(JOURNAL_KEY)) as Partial<JournalState> | null;
-  if (!raw) return DEFAULT_STATE;
-  const trades =
-    Array.isArray(raw.trades) && raw.trades.length > 0
-      ? raw.trades
-      : SEED_TRADES_2026;
-  return {
-    defaultTaxRatePct:
-      typeof raw.defaultTaxRatePct === "number" ? raw.defaultTaxRatePct : 19,
-    accountTypes:
-      Array.isArray(raw.accountTypes) && raw.accountTypes.length > 0
-        ? raw.accountTypes
-        : DEFAULT_STATE.accountTypes,
-    accounts: Array.isArray(raw.accounts) ? raw.accounts : [],
-    payouts: Array.isArray(raw.payouts) ? raw.payouts : [],
-    trades,
-    updatedAt: raw.updatedAt || new Date().toISOString(),
+  const redis = getRedis();
+  if (!redis) return defaultState();
+  const data = await redis.get<JournalState>(REDIS_KEY);
+  return normalizeState(data);
+}
+
+async function writeState(state: JournalState): Promise<JournalState> {
+  const next: JournalState = {
+    ...normalizeState(state),
+    updatedAt: new Date().toISOString(),
   };
+  const redis = getRedis();
+  if (!redis) {
+    throw new Error("Brak konfiguracji Upstash Redis (UPSTASH_REDIS_REST_URL / TOKEN).");
+  }
+  await redis.set(REDIS_KEY, next);
+  return next;
 }
 
 export async function GET() {
   try {
     const state = await readState();
     return NextResponse.json(state);
-  } catch (err: any) {
+  } catch (e: unknown) {
     return NextResponse.json(
-      { error: err?.message || "Błąd odczytu journala." },
+      { error: e instanceof Error ? e.message : "Błąd odczytu journala." },
       { status: 500 }
     );
   }
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
     const body = await req.json();
 
+    // 1) Analiza AI wyłącznie przez Gemini (bez internetu / bez LangSearch)
     if (body?.action === "analyze_mistakes") {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return NextResponse.json(
-          { error: "Brak GEMINI_API_KEY na serwerze." },
+          { error: "Brak GEMINI_API_KEY w zmiennych środowiskowych." },
           { status: 500 }
         );
       }
 
       const state = await readState();
-      const targetYear = body.year ? Number(body.year) : null;
-      const trades = (
-        targetYear
-          ? state.trades.filter((t) => Number(t.year) === targetYear)
-          : state.trades
-      ).slice(-300);
+      const targetYear = body?.year ? Number(body.year) : null;
+      const trades = targetYear
+        ? state.trades.filter((t) => Number(t.year) === targetYear)
+        : state.trades;
 
       if (trades.length === 0) {
         return NextResponse.json(
-          { error: "Brak trade'ów do analizy." },
+          { error: "Brak trade'ów do analizy dla wybranego okresu." },
           { status: 400 }
         );
       }
 
-      const ai = new GoogleGenAI({ apiKey });
+      const totalR = trades.reduce((s, t) => s + (Number(t.rr) || 0), 0);
+      const wins = trades.filter((t) => t.outcome === "WIN").length;
+      const losses = trades.filter((t) => t.outcome === "LOSS").length;
+      const be = trades.filter((t) => t.outcome === "BE").length;
+
+      const compactTrades = trades.map((t) => ({
+        date: `${t.year}-${t.month}${t.day ? `-${t.day}` : ""}`,
+        setup: t.setup,
+        rr: t.rr,
+        outcome: t.outcome,
+        notes: t.notes || "",
+      }));
+
       const prompt = [
-        "Jesteś doświadczonym, bezpośrednim coachem tradera kontraktów MNQ (ICT/SMC).",
-        "Przeanalizuj poniższą historię trade'ów (w tym notatki i przypadki, gdzie notatek brakuje).",
-        "Odpowiedz WYŁĄCZNIE po polsku, konkretnie, bez lania wody.",
-        "Zwróć uwagę na: setupy, które zabierają R, powtarzające się błędy z notatek, brak notatek przy stratach/BE, serie strat oraz dyscyplinę.",
+        "Jesteś analitykiem tradingu futures MNQ (sesja NY, koncepcje ICT/SMC).",
+        "Przeanalizuj wyłącznie poniższe dane z journala użytkownika (nie szukaj niczego w internecie).",
+        `Podsumowanie liczbowe: trades=${trades.length}, W=${wins}, L=${losses}, BE=${be}, TotalR=${totalR.toFixed(2)}.`,
+        "Dane trade'ów (JSON):",
+        JSON.stringify(compactTrades),
         "",
-        "Dane trade'ów:",
-        JSON.stringify(trades),
+        "Zwróć WYŁĄCZNIE poprawny obiekt JSON w formacie:",
+        `{`,
+        `  "summary": "zwięzłe podsumowanie wyników i jakości egzekucji (po polsku)",`,
+        `  "topMistakes": ["konkretny błąd 1", "konkretny błąd 2", "..."],`,
+        `  "setupActions": ["konkretna korekta dla setupu 1", "..."],`,
+        `  "nextSessionRules": ["prosta, mierzalna zasada na kolejną sesję 1", "..."]`,
+        `}`,
       ].join("\n");
 
-      const schema = {
-        type: Type.OBJECT,
-        properties: {
-          summary: { type: Type.STRING },
-          topMistakes: { type: Type.ARRAY, items: { type: Type.STRING } },
-          setupActions: { type: Type.ARRAY, items: { type: Type.STRING } },
-          nextSessionRules: { type: Type.ARRAY, items: { type: Type.STRING } },
+      const ai = new GoogleGenAI({ apiKey });
+      const response = await ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          temperature: 0.3,
         },
-        required: [
-          "summary",
-          "topMistakes",
-          "setupActions",
-          "nextSessionRules",
-        ],
-      };
+      });
 
-      let lastErr: any = null;
-      for (const modelName of DEFAULT_MODELS) {
-        try {
-          const resp = await ai.models.generateContent({
-            model: modelName,
-            contents: prompt,
-            config: {
-              responseMimeType: "application/json",
-              responseSchema: schema,
-            },
-          });
-          if (resp.text) {
-            return NextResponse.json({
-              analysis: JSON.parse(cleanJsonText(resp.text)),
-              modelUsed: modelName,
-              analyzedCount: trades.length,
-            });
-          }
-        } catch (err: any) {
-          lastErr = err;
-        }
+      const text = response.text?.trim();
+      if (!text) {
+        return NextResponse.json(
+          { error: "Gemini zwrócił pustą odpowiedź." },
+          { status: 502 }
+        );
       }
 
-      return NextResponse.json(
-        {
-          error:
-            lastErr?.message ||
-            "Modele AI są chwilowo przeciążone (503). Spróbuj za moment.",
+      const analysis = JSON.parse(text) as MistakeAnalysis;
+
+      return NextResponse.json({
+        analysis: {
+          summary: String(analysis.summary || ""),
+          topMistakes: Array.isArray(analysis.topMistakes) ? analysis.topMistakes : [],
+          setupActions: Array.isArray(analysis.setupActions) ? analysis.setupActions : [],
+          nextSessionRules: Array.isArray(analysis.nextSessionRules) ? analysis.nextSessionRules : [],
         },
-        { status: 503 }
-      );
+        modelUsed: GEMINI_MODEL,
+        analyzedCount: trades.length,
+      });
     }
 
+    // 2) Standardowy zapis całego stanu journala (w tym setups, accounts, accountTypes, payouts, trades)
     const current = await readState();
-    const nextState: JournalState = {
-      defaultTaxRatePct:
-        typeof body.defaultTaxRatePct === "number"
-          ? body.defaultTaxRatePct
-          : current.defaultTaxRatePct,
-      accountTypes: Array.isArray(body.accountTypes)
+    const merged: JournalState = {
+      defaultTaxRatePct: Number.isFinite(Number(body?.defaultTaxRatePct))
+        ? Number(body.defaultTaxRatePct)
+        : current.defaultTaxRatePct,
+      setups: Array.isArray(body?.setups)
+        ? body.setups.map((s: unknown) => String(s).trim().toLowerCase()).filter(Boolean)
+        : current.setups,
+      accountTypes: Array.isArray(body?.accountTypes)
         ? body.accountTypes
         : current.accountTypes,
-      accounts: Array.isArray(body.accounts) ? body.accounts : current.accounts,
-      payouts: Array.isArray(body.payouts) ? body.payouts : current.payouts,
-      trades: Array.isArray(body.trades) ? body.trades : current.trades,
+      accounts: Array.isArray(body?.accounts) ? body.accounts : current.accounts,
+      payouts: Array.isArray(body?.payouts) ? body.payouts : current.payouts,
+      trades: Array.isArray(body?.trades) ? body.trades : current.trades,
       updatedAt: new Date().toISOString(),
     };
 
-    if (redis) {
-      await redis.set(JOURNAL_KEY, nextState);
-    }
-
-    return NextResponse.json(nextState);
-  } catch (err: any) {
+    const saved = await writeState(merged);
+    return NextResponse.json(saved);
+  } catch (e: unknown) {
     return NextResponse.json(
-      { error: err?.message || "Błąd zapisu journala." },
+      { error: e instanceof Error ? e.message : "Błąd zapisu lub analizy journala." },
       { status: 500 }
     );
   }
