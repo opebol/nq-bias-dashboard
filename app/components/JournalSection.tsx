@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { SPREADSHEET_SETUPS } from "../data/journalSeed";
 
 export type TradeOutcome = "WIN" | "LOSS" | "BE";
 
@@ -60,12 +61,7 @@ type MistakeAnalysis = {
   nextSessionRules: string[];
 };
 
-export type JournalTab =
-  | "dashboard"
-  | "2026"
-  | "2027"
-  | "payouts"
-  | "ai";
+export type JournalTab = "dashboard" | "2026" | "2027" | "payouts" | "ai";
 
 const MONTHS = [
   "January",
@@ -82,20 +78,6 @@ const MONTHS = [
   "December",
 ];
 
-const DEFAULT_SETUPS = [
-  "bpr",
-  "oob",
-  "flipped rb",
-  "10am",
-  "ck zone",
-  "vwap",
-  "ko fib",
-  "triple rej",
-  "fib",
-  "ndog/nwog ob",
-  "bos",
-];
-
 function uid() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -106,6 +88,12 @@ function fmt(n: number, digits = 2) {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
+}
+
+function rrToOutcome(rr: number): TradeOutcome {
+  if (rr < 0) return "LOSS";
+  if (rr > 0) return "WIN";
+  return "BE";
 }
 
 function EquityChart({
@@ -206,26 +194,13 @@ function EquityChart({
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-
-        {coords.length <= 45 &&
-          coords.slice(1).map((c, idx) => (
-            <circle
-              key={idx}
-              cx={c.x}
-              cy={c.y}
-              r="3"
-              fill={
-                c.value >= (coords[idx]?.value ?? 0) ? "#34d399" : "#fb7185"
-              }
-            />
-          ))}
       </svg>
     </div>
   );
 }
 
 export default function JournalSection({ activeTab }: { activeTab: JournalTab }) {
-  const [state, setState] = useState<JournalState | null>(null);
+  const [state, setState] = useState<JournalState null |>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -234,15 +209,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [dashYear, setDashYear] = useState<"ALL" | 2026 | 2027>("ALL");
   const [payoutYear, setPayoutYear] = useState<2026 | 2027>(2026);
 
-  const [tMonth, setTMonth] = useState(
-    MONTHS[new Date().getMonth()] || "December"
-  );
+  // Formularz trade'a (bez ręcznego WIN/LOSS/BE — liczy się z RR)
+  const [tMonth, setTMonth] = useState("December");
   const [tDay, setTDay] = useState(String(new Date().getDate()));
-  const [tSetup, setTSetup] = useState("bpr");
+  const [tSetup, setTSetup] = useState<string>(SPREADSHEET_SETUPS[0]);
   const [tRr, setTRr] = useState("3");
-  const [tOutcome, setTOutcome] = useState<TradeOutcome>("WIN");
   const [tNotes, setTNotes] = useState("");
 
+  // Payouts
   const [pAccountId, setPAccountId] = useState("");
   const [pDate, setPDate] = useState(
     new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" })
@@ -253,6 +227,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [pTax, setPTax] = useState("19");
   const [pInvoice, setPInvoice] = useState("");
 
+  // Settings A / B / C
+  const [defaultTaxInput, setDefaultTaxInput] = useState("19");
   const [atName, setAtName] = useState("");
   const [atSplit, setAtSplit] = useState("90");
   const [atFlag, setAtFlag] = useState("3");
@@ -265,9 +241,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [accMaxDaily, setAccMaxDaily] = useState("0");
   const [accPayouts, setAccPayouts] = useState("0");
 
+  // AI analiza
   const [aiYear, setAiYear] = useState<"ALL" | 2026 | 2027>(2026);
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiResult, setAiResult] = useState<MistakeAnalysis | null>(null);
+  const [aiResult, setAiResult] = useState<MistakeAnalysis null |>(null);
   const [aiMeta, setAiMeta] = useState<string | null>(null);
 
   async function loadJournal() {
@@ -278,7 +255,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd ładowania danych.");
       setState(json);
-      setPTax(String(json.defaultTaxRatePct ?? 19));
+      const tax = String(json.defaultTaxRatePct ?? 19);
+      setPTax(tax);
+      setDefaultTaxInput(tax);
     } catch (e: any) {
       setErr(e?.message || "Nie udało się połączyć z API.");
     } finally {
@@ -440,53 +419,24 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     };
   }, [filteredTrades]);
 
-  const payoutSummary = useMemo(() => {
-    const list = state?.payouts || [];
-    const byMonth = MONTHS.map((m, idx) => {
-      const mm = String(idx + 1).padStart(2, "0");
-      const items = list.filter((p) =>
-        p.date?.startsWith(`${payoutYear}-${mm}`)
-      );
-      const grossUsd = items.reduce((s, p) => s + p.grossUsd, 0);
-      const shareUsd = items.reduce(
-        (s, p) => s + (p.grossUsd * p.profitSplitPct) / 100,
-        0
-      );
-      const taxUsd = items.reduce(
-        (s, p) =>
-          s + ((p.grossUsd * p.profitSplitPct) / 100) * (p.taxRatePct / 100),
-        0
-      );
-      const finalUsd = shareUsd - taxUsd;
-      const sharePln = items.reduce(
-        (s, p) => s + ((p.grossUsd * p.profitSplitPct) / 100) * p.usdPlnRate,
-        0
-      );
-      const taxPln = items.reduce(
-        (s, p) =>
-          s +
-          ((p.grossUsd * p.profitSplitPct) / 100) *
-            p.usdPlnRate *
-            (p.taxRatePct / 100),
-        0
-      );
-      const finalPln = sharePln - taxPln;
-      return {
-        month: m,
-        count: items.length,
-        grossUsd,
-        shareUsd,
-        taxUsd,
-        finalUsd,
-        sharePln,
-        taxPln,
-        finalPln,
-      };
-    });
+  const payoutRows = useMemo(() => {
+    return (state?.payouts || [])
+      .filter((p) => p.date?.startsWith(String(payoutYear)))
+      .map((p) => {
+        const shareUsd = (p.grossUsd * p.profitSplitPct) / 100;
+        const taxUsd = shareUsd * (p.taxRatePct / 100);
+        const finalUsd = shareUsd - taxUsd;
+        const sharePln = shareUsd * p.usdPlnRate;
+        const taxPln = sharePln * (p.taxRatePct / 100);
+        const finalPln = sharePln - taxPln;
+        return { ...p, shareUsd, taxUsd, finalUsd, sharePln, taxPln, finalPln };
+      });
+  }, [state?.payouts, payoutYear]);
 
-    const totals = byMonth.reduce(
+  const payoutTotals = useMemo(() => {
+    return payoutRows.reduce(
       (acc, r) => ({
-        count: acc.count + r.count,
+        count: acc.count + 1,
         grossUsd: acc.grossUsd + r.grossUsd,
         shareUsd: acc.shareUsd + r.shareUsd,
         taxUsd: acc.taxUsd + r.taxUsd,
@@ -506,25 +456,22 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         finalPln: 0,
       }
     );
-
-    return { byMonth, totals };
-  }, [state?.payouts, payoutYear]);
+  }, [payoutRows]);
 
   function addTrade(year: 2026 | 2027) {
     if (!state) return;
-    const rawRr = parseFloat(tRr.replace(",", "."));
-    let finalRr = Number.isFinite(rawRr) ? rawRr : 0;
-    if (tOutcome === "LOSS" && finalRr > 0) finalRr = -finalRr;
-    if (tOutcome === "BE") finalRr = 0;
+    const parsedRr = parseFloat(tRr.replace(",", "."));
+    const rr = Number.isFinite(parsedRr) ? parsedRr : 0;
+    const outcome = rrToOutcome(rr);
 
     const entry: TradeEntry = {
       id: uid(),
       year,
       month: tMonth,
       day: tDay.trim(),
-      setup: tSetup.trim().toLowerCase() || "other",
-      rr: finalRr,
-      outcome: tOutcome,
+      setup: tSetup,
+      rr,
+      outcome,
       notes: tNotes.trim(),
     };
     saveState({ ...state, trades: [...state.trades, entry] }, "Trade dodany");
@@ -539,13 +486,19 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     );
   }
 
+  function saveDefaultTax() {
+    if (!state) return;
+    const tax = parseFloat(defaultTaxInput.replace(",", ".")) || 0;
+    saveState({ ...state, defaultTaxRatePct: tax }, "Zapisano Default Tax Rate");
+  }
+
   function addPayout() {
     if (!state) return;
     const grossUsd = parseFloat(pGross.replace(",", ".")) || 0;
     if (grossUsd <= 0) return;
     const entry: PayoutEntry = {
       id: uid(),
-      accountId: pAccountId.trim() || "MAIN",
+      accountId: pAccountId.trim() || "ACC-1",
       date: pDate,
       grossUsd,
       profitSplitPct: parseFloat(pSplit) || 90,
@@ -631,9 +584,11 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     );
   }
 
-  const allSetups = Array.from(
-    new Set([...DEFAULT_SETUPS, ...trades.map((t) => t.setup.toLowerCase())])
+  const setupOptions = Array.from(
+    new Set([...SPREADSHEET_SETUPS, ...trades.map((t) => t.setup.toLowerCase())])
   );
+  const previewRr = parseFloat(tRr.replace(",", "."));
+  const previewOutcome = rrToOutcome(Number.isFinite(previewRr) ? previewRr : 0);
 
   return (
     <div className="space-y-5">
@@ -649,6 +604,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         </div>
       )}
 
+      {/* === DASHBOARD === */}
       {activeTab === "dashboard" && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -750,7 +706,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 {fmt(stats.totalR, 1)} R
               </span>
             </div>
-            <EquityChart points={stats.eqPoints} />
+            <EquityChart points="{stats.eqPoints}"/>
           </section>
 
           <div className="grid gap-4 lg:grid-cols-3">
@@ -758,55 +714,51 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Setup Performance
               </h3>
-              {stats.setupRows.length === 0 ? (
-                <p className="text-xs text-slate-500">Brak zapisanych setupów.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
-                      <tr>
-                        <th className="pb-2">Setup</th>
-                        <th className="pb-2 text-right">Trades</th>
-                        <th className="pb-2 text-right">W / L / BE</th>
-                        <th className="pb-2 text-right">WR%</th>
-                        <th className="pb-2 text-right">Total R</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/60">
-                      {stats.setupRows.map((row) => {
-                        const wr =
-                          row.wins + row.losses > 0
-                            ? (row.wins / (row.wins + row.losses)) * 100
-                            : 0;
-                        return (
-                          <tr key={row.setup} className="hover:bg-slate-800/30">
-                            <td className="py-2.5 font-semibold uppercase text-slate-200">
-                              {row.setup}
-                            </td>
-                            <td className="py-2.5 text-right text-slate-300">
-                              {row.trades}
-                            </td>
-                            <td className="py-2.5 text-right text-slate-400">
-                              {row.wins}/{row.losses}/{row.be}
-                            </td>
-                            <td className="py-2.5 text-right text-slate-200">
-                              {fmt(wr, 1)}%
-                            </td>
-                            <td
-                              className={`py-2.5 text-right font-bold ${
-                                row.r >= 0 ? "text-emerald-400" : "text-rose-400"
-                              }`}
-                            >
-                              {row.r >= 0 ? "+" : ""}
-                              {fmt(row.r, 1)} R
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                    <tr>
+                      <th className="pb-2">Setup</th>
+                      <th className="pb-2 text-right">Trades</th>
+                      <th className="pb-2 text-right">W / L / BE</th>
+                      <th className="pb-2 text-right">WR%</th>
+                      <th className="pb-2 text-right">Total R</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {stats.setupRows.map((row) => {
+                      const wr =
+                        row.wins + row.losses > 0
+                          ? (row.wins / (row.wins + row.losses)) * 100
+                          : 0;
+                      return (
+                        <tr key={row.setup} className="hover:bg-slate-800/30">
+                          <td className="py-2.5 font-semibold uppercase text-slate-200">
+                            {row.setup}
+                          </td>
+                          <td className="py-2.5 text-right text-slate-300">
+                            {row.trades}
+                          </td>
+                          <td className="py-2.5 text-right text-slate-400">
+                            {row.wins}/{row.losses}/{row.be}
+                          </td>
+                          <td className="py-2.5 text-right text-slate-200">
+                            {fmt(wr, 1)}%
+                          </td>
+                          <td
+                            className={`py-2.5 text-right font-bold ${
+                              row.r >= 0 ? "text-emerald-400" : "text-rose-400"
+                            }`}
+                          >
+                            {row.r >= 0 ? "+" : ""}
+                            {fmt(row.r, 1)} R
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </section>
 
             <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
@@ -827,7 +779,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     Final Payouts (USD)
                   </div>
                   <div className="mt-1 text-xl font-bold text-emerald-400">
-                    ${fmt(payoutSummary.totals.finalUsd)}
+                    ${fmt(payoutTotals.finalUsd)}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
@@ -835,7 +787,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     Final Payouts (PLN)
                   </div>
                   <div className="mt-1 text-xl font-bold text-cyan-300">
-                    {fmt(payoutSummary.totals.finalPln)} zł
+                    {fmt(payoutTotals.finalPln)} zł
                   </div>
                 </div>
               </div>
@@ -907,6 +859,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         </div>
       )}
 
+      {/* === TRADE LOG (2026 / 2027) === */}
       {(activeTab === "2026" || activeTab === "2027") &&
         (() => {
           const yearNum: 2026 | 2027 = activeTab === "2026" ? 2026 : 2027;
@@ -918,173 +871,449 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           return (
             <div className="space-y-5">
               <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
-                <h2 className="mb-4 text-sm font-bold uppercase tracking-wider text-white">
-                  Dodaj nowy trade ({yearNum})
-                </h2>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
-                  <select
-                    value={tMonth}
-                    onChange={(e) => setTMonth(e.target.value)}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-white">
+                    Dodaj nowy trade — {yearNum}
+                  </h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      previewOutcome === "WIN"
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : previewOutcome === "LOSS"
+                        ? "bg-rose-500/20 text-rose-300"
+                        : "bg-slate-700/70 text-slate-200"
+                    }`}
                   >
-                    {MONTHS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-
-                  <input
-                    value={tDay}
-                    onChange={(e) => setTDay(e.target.value)}
-                    placeholder="Dzień (np. 14)"
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
-                  />
-
-                  <input
-                    list="setup-options"
-                    value={tSetup}
-                    onChange={(e) => setTSetup(e.target.value)}
-                    placeholder="Setup"
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
-                  />
-                  <datalist id="setup-options">
-                    {allSetups.map((s) => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
-
-                  <input
-                    value={tRr}
-                    onChange={(e) => setTRr(e.target.value)}
-                    placeholder="RR (np. 4.5)"
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
-                  />
-
-                  <select
-                    value={tOutcome}
-                    onChange={(e) => setTOutcome(e.target.value as TradeOutcome)}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white"
-                  >
-                    <option value="WIN">WIN</option>
-                    <option value="LOSS">LOSS</option>
-                    <option value="BE">BE</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => addTrade(yearNum)}
-                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
-                  >
-                    + Dodaj
-                  </button>
+                    Wynik z RR: {previewOutcome}
+                  </span>
                 </div>
-                <input
-                  value={tNotes}
-                  onChange={(e) => setTNotes(e.target.value)}
-                  placeholder="Notatki (np. fvg, tdo, błąd: wejście za wcześnie bez potwierdzenia)"
-                  className="mt-3 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
-                />
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Miesiąc
+                    </span>
+                    <select
+                      value={tMonth}
+                      onChange={(e) => setTMonth(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                    >
+                      {MONTHS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Dzień
+                    </span>
+                    <input
+                      value={tDay}
+                      onChange={(e) => setTDay(e.target.value)}
+                      placeholder="np. 14"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Setup
+                    </span>
+                    <select
+                      value={tSetup}
+                      onChange={(e) => setTSetup(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs uppercase text-white"
+                    >
+                      {setupOptions.map((s) => (
+                        <option key={s} value={s} className="uppercase">
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      RR (-1 / 0 / +R)
+                    </span>
+                    <input
+                      value={tRr}
+                      onChange={(e) => setTRr(e.target.value)}
+                      placeholder="np. 4.5, 0, -1"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                    />
+                  </label>
+
+                  <div className="col-span-2 flex items-end sm:col-span-1">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => addTrade(yearNum)}
+                      className="w-full rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                    >
+                      + Dodaj trade
+                    </button>
+                  </div>
+                </div>
+
+                <label className="mt-3 block">
+                  <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Notatki
+                  </span>
+                  <input
+                    value={tNotes}
+                    onChange={(e) => setTNotes(e.target.value)}
+                    placeholder="np. fvg, tdo, 10am ko, błąd: za wczesne wejście"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                  />
+                </label>
               </section>
 
               <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                    Historia {yearNum} ({yearTrades.length})
+                    NQ Trading Journal — {yearNum} ({yearTrades.length} wpisów)
                   </h3>
                 </div>
-                {yearTrades.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-slate-500">
-                    Brak trade&apos;ów w {yearNum}. Dodaj pierwszy powyżej.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
-                        <tr>
-                          <th className="pb-2">Miesiąc</th>
-                          <th className="pb-2">Dzień</th>
-                          <th className="pb-2">Setup</th>
-                          <th className="pb-2 text-right">RR</th>
-                          <th className="pb-2 text-center">Wynik</th>
-                          <th className="pb-2">Notatki</th>
-                          <th className="pb-2 text-right">Akcja</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/60">
-                        {yearTrades.map((t) => (
-                          <tr key={t.id} className="hover:bg-slate-800/30">
-                            <td className="py-2.5 text-slate-200">{t.month}</td>
-                            <td className="py-2.5 text-slate-400">
-                              {t.day || "-"}
-                            </td>
-                            <td className="py-2.5 font-semibold uppercase text-slate-200">
-                              {t.setup}
-                            </td>
-                            <td
-                              className={`py-2.5 text-right font-bold ${
-                                t.rr > 0
-                                  ? "text-emerald-400"
-                                  : t.rr < 0
-                                  ? "text-rose-400"
-                                  : "text-slate-400"
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                      <tr>
+                        <th className="pb-2">Month</th>
+                        <th className="pb-2">Day</th>
+                        <th className="pb-2">Setup</th>
+                        <th className="pb-2 text-right">RR</th>
+                        <th className="pb-2 text-center">Wynik</th>
+                        <th className="pb-2">Notes</th>
+                        <th className="pb-2 text-right">Akcja</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {yearTrades.map((t) => (
+                        <tr key={t.id} className="hover:bg-slate-800/30">
+                          <td className="py-2.5 text-slate-200">{t.month}</td>
+                          <td className="py-2.5 text-slate-400">
+                            {t.day || "-"}
+                          </td>
+                          <td className="py-2.5 font-semibold uppercase text-slate-200">
+                            {t.setup}
+                          </td>
+                          <td
+                            className={`py-2.5 text-right font-bold ${
+                              t.rr > 0
+                                ? "text-emerald-400"
+                                : t.rr < 0
+                                ? "text-rose-400"
+                                : "text-slate-400"
+                            }`}
+                          >
+                            {t.rr > 0 ? `+${t.rr}` : t.rr} R
+                          </td>
+                          <td className="py-2.5 text-center">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                t.outcome === "WIN"
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : t.outcome === "LOSS"
+                                  ? "bg-rose-500/20 text-rose-300"
+                                  : "bg-slate-700/60 text-slate-300"
                               }`}
                             >
-                              {t.rr > 0 ? `+${t.rr}` : t.rr} R
-                            </td>
-                            <td className="py-2.5 text-center">
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  t.outcome === "WIN"
-                                    ? "bg-emerald-500/20 text-emerald-300"
-                                    : t.outcome === "LOSS"
-                                    ? "bg-rose-500/20 text-rose-300"
-                                    : "bg-slate-700/60 text-slate-300"
-                                }`}
-                              >
-                                {t.outcome}
-                              </span>
-                            </td>
-                            <td className="max-w-xs truncate py-2.5 text-slate-400">
-                              {t.notes || "—"}
-                            </td>
-                            <td className="py-2.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => deleteTrade(t.id)}
-                                className="text-rose-400/80 hover:text-rose-300"
-                              >
-                                Usuń
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                              {t.outcome}
+                            </span>
+                          </td>
+                          <td className="max-w-xs truncate py-2.5 text-slate-400">
+                            {t.notes || "—"}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => deleteTrade(t.id)}
+                              className="text-rose-400/80 hover:text-rose-300"
+                            >
+                              Usuń
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </section>
             </div>
           );
         })()}
 
+      {/* === PAYOUTS & SETTINGS (arkuszowy układ A / B / C + Payouts) === */}
       {activeTab === "payouts" && (
         <div className="space-y-5">
+          {/* A. GENERAL SETTINGS */}
           <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-white">
-                Payouts Tracker
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">
+                  A. General Settings
+                </div>
+                <h2 className="text-base font-bold text-white">
+                  Podatki i parametry globalne
+                </h2>
+              </div>
+              <div className="flex items-end gap-2">
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Default Tax Rate (%)
+                  </span>
+                  <input
+                    value={defaultTaxInput}
+                    onChange={(e) => setDefaultTaxInput(e.target.value)}
+                    className="w-28 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={saveDefaultTax}
+                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Zapisz
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* B. ACCOUNT TYPES & C. ACCOUNTS */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
+              <div className="mb-3">
+                <div className="text-[11px] font-bold uppercase tracking-widest text-cyan-400">
+                  B. Account Types
+                </div>
+                <h3 className="text-sm font-bold text-white">
+                  Reguły typów kont prop
+                </h3>
+              </div>
+
+              <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <label className="col-span-2 block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Account Type
+                  </span>
+                  <input
+                    value={atName}
+                    onChange={(e) => setAtName(e.target.value)}
+                    placeholder="np. 150K PA"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Profit Split %
+                  </span>
+                  <input
+                    value={atSplit}
+                    onChange={(e) => setAtSplit(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Consistency %
+                  </span>
+                  <input
+                    value={atCons}
+                    onChange={(e) => setAtCons(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="col-span-2 block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Flag After Payouts
+                  </span>
+                  <input
+                    value={atFlag}
+                    onChange={(e) => setAtFlag(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={addAccountType}
+                  className="col-span-2 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                >
+                  + Dodaj typ konta
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                    <tr>
+                      <th className="py-1.5">Account Type</th>
+                      <th className="py-1.5 text-right">Split %</th>
+                      <th className="py-1.5 text-right">Flag</th>
+                      <th className="py-1.5 text-right">Consistency %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {(state?.accountTypes || []).map((at) => (
+                      <tr key={at.id}>
+                        <td className="py-2 font-semibold text-white">
+                          {at.name}
+                        </td>
+                        <td className="py-2 text-right text-emerald-300">
+                          {at.profitSplitPct}%
+                        </td>
+                        <td className="py-2 text-right text-slate-300">
+                          {at.flagAfterPayouts}
+                        </td>
+                        <td className="py-2 text-right text-amber-300">
+                          {at.consistencyLimitPct}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
+              <div className="mb-3">
+                <div className="text-[11px] font-bold uppercase tracking-widest text-amber-400">
+                  C. Accounts
+                </div>
+                <h3 className="text-sm font-bold text-white">
+                  Konta i alerty spójności
+                </h3>
+              </div>
+
+              <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Account ID
+                  </span>
+                  <input
+                    value={accId}
+                    onChange={(e) => setAccId(e.target.value)}
+                    placeholder="PA-01"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Account Type
+                  </span>
+                  <input
+                    value={accType}
+                    onChange={(e) => setAccType(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Consistency %
+                  </span>
+                  <input
+                    value={accCons}
+                    onChange={(e) => setAccCons(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Profit (USD)
+                  </span>
+                  <input
+                    value={accProfit}
+                    onChange={(e) => setAccProfit(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Max Daily Profit
+                  </span>
+                  <input
+                    value={accMaxDaily}
+                    onChange={(e) => setAccMaxDaily(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                    Payouts
+                  </span>
+                  <input
+                    value={accPayouts}
+                    onChange={(e) => setAccPayouts(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={addAccount}
+                  className="col-span-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 sm:col-span-3"
+                >
+                  + Dodaj konto
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                    <tr>
+                      <th className="py-1.5">Account ID</th>
+                      <th className="py-1.5">Type</th>
+                      <th className="py-1.5 text-right">Profit</th>
+                      <th className="py-1.5 text-right">Max Daily</th>
+                      <th className="py-1.5 text-right">Alert</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {(state?.accounts || []).map((a) => (
+                      <tr key={a.id}>
+                        <td className="py-2 font-semibold text-white">
+                          {a.id}
+                        </td>
+                        <td className="py-2 text-slate-400">{a.accountType}</td>
+                        <td className="py-2 text-right text-emerald-300">
+                          ${fmt(a.profit, 0)}
+                        </td>
+                        <td className="py-2 text-right text-slate-300">
+                          ${fmt(a.maxDailyProfit, 0)}
+                        </td>
+                        <td className="py-2 text-right font-semibold text-amber-300">
+                          {a.alert}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          {/* PAYOUTS LEDGER */}
+          <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">
+                  PAYOUTS
+                </div>
+                <h3 className="text-base font-bold text-white">
+                  Rejestr wypłat (USD / PLN)
+                </h3>
+              </div>
               <div className="flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
                 {([2026, 2027] as const).map((y) => (
                   <button
                     key={y}
                     type="button"
                     onClick={() => setPayoutYear(y)}
-                    className={`rounded-md px-2.5 py-1 font-semibold ${
+                    className={`rounded-md px-3 py-1 font-semibold ${
                       payoutYear === y
-                        ? "bg-cyan-500/20 text-cyan-300"
+                        ? "bg-emerald-500/20 text-emerald-300"
                         : "text-slate-400"
                     }`}
                   >
@@ -1093,208 +1322,158 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 ))}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
-              <input
-                value={pAccountId}
-                onChange={(e) => setPAccountId(e.target.value)}
-                placeholder="Account ID"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-              />
-              <input
-                type="date"
-                value={pDate}
-                onChange={(e) => setPDate(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-              />
-              <input
-                value={pGross}
-                onChange={(e) => setPGross(e.target.value)}
-                placeholder="Gross (USD)"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-              />
-              <input
-                value={pSplit}
-                onChange={(e) => setPSplit(e.target.value)}
-                placeholder="Split %"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-              />
-              <input
-                value={pRate}
-                onChange={(e) => setPRate(e.target.value)}
-                placeholder="USD/PLN"
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-              />
-              <button
-                type="button"
-                disabled={saving}
-                onClick={addPayout}
-                className="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400"
-              >
-                + Payout
-              </button>
+
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-7">
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                  Account ID
+                </span>
+                <input
+                  value={pAccountId}
+                  onChange={(e) => setPAccountId(e.target.value)}
+                  placeholder="PA-01"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                  Date
+                </span>
+                <input
+                  type="date"
+                  value={pDate}
+                  onChange={(e) => setPDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                  Gross USD
+                </span>
+                <input
+                  value={pGross}
+                  onChange={(e) => setPGross(e.target.value)}
+                  placeholder="2500"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                  Split %
+                </span>
+                <input
+                  value={pSplit}
+                  onChange={(e) => setPSplit(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                  USD/PLN
+                </span>
+                <input
+                  value={pRate}
+                  onChange={(e) => setPRate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] uppercase text-slate-400">
+                  Invoice
+                </span>
+                <input
+                  value={pInvoice}
+                  onChange={(e) => setPInvoice(e.target.value)}
+                  placeholder="INV-01"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={addPayout}
+                  className="w-full rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  + Dodaj
+                </button>
+              </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-[10px] uppercase text-slate-400">
-                  Gross USD
-                </div>
-                <div className="mt-1 text-base font-bold text-white">
-                  ${fmt(payoutSummary.totals.grossUsd)}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-[10px] uppercase text-slate-400">
-                  Your Share USD
-                </div>
-                <div className="mt-1 text-base font-bold text-emerald-300">
-                  ${fmt(payoutSummary.totals.shareUsd)}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-[10px] uppercase text-slate-400">
-                  Final USD
-                </div>
-                <div className="mt-1 text-base font-bold text-emerald-400">
-                  ${fmt(payoutSummary.totals.finalUsd)}
-                </div>
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                <div className="text-[10px] uppercase text-slate-400">
-                  Final PLN
-                </div>
-                <div className="mt-1 text-base font-bold text-cyan-300">
-                  {fmt(payoutSummary.totals.finalPln)} zł
-                </div>
-              </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                  <tr>
+                    <th className="py-2">Account</th>
+                    <th className="py-2">Date</th>
+                    <th className="py-2 text-right">Gross USD</th>
+                    <th className="py-2 text-right">Split</th>
+                    <th className="py-2 text-right">Share USD</th>
+                    <th className="py-2 text-right">Tax ({state?.defaultTaxRatePct}%)</th>
+                    <th className="py-2 text-right">Final USD</th>
+                    <th className="py-2 text-right">Final PLN</th>
+                    <th className="py-2">Invoice</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {payoutRows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-2 font-semibold text-white">
+                        {r.accountId}
+                      </td>
+                      <td className="py-2 text-slate-400">{r.date}</td>
+                      <td className="py-2 text-right text-slate-200">
+                        ${fmt(r.grossUsd)}
+                      </td>
+                      <td className="py-2 text-right text-slate-400">
+                        {r.profitSplitPct}%
+                      </td>
+                      <td className="py-2 text-right text-emerald-300">
+                        ${fmt(r.shareUsd)}
+                      </td>
+                      <td className="py-2 text-right text-rose-300">
+                        -${fmt(r.taxUsd)}
+                      </td>
+                      <td className="py-2 text-right font-bold text-emerald-400">
+                        ${fmt(r.finalUsd)}
+                      </td>
+                      <td className="py-2 text-right font-bold text-cyan-300">
+                        {fmt(r.finalPln)} zł
+                      </td>
+                      <td className="py-2 text-slate-400">
+                        {r.invoice || "—"}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="border-t-2 border-slate-700 bg-slate-950/60 font-bold text-white">
+                    <td className="py-2.5" colSpan={2}>
+                      TOTAL ({payoutTotals.count})
+                    </td>
+                    <td className="py-2.5 text-right">
+                      ${fmt(payoutTotals.grossUsd)}
+                    </td>
+                    <td className="py-2.5" />
+                    <td className="py-2.5 text-right text-emerald-300">
+                      ${fmt(payoutTotals.shareUsd)}
+                    </td>
+                    <td className="py-2.5 text-right text-rose-300">
+                      -${fmt(payoutTotals.taxUsd)}
+                    </td>
+                    <td className="py-2.5 text-right text-emerald-400">
+                      ${fmt(payoutTotals.finalUsd)}
+                    </td>
+                    <td className="py-2.5 text-right text-cyan-300">
+                      {fmt(payoutTotals.finalPln)} zł
+                    </td>
+                    <td />
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </section>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
-              <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Typy kont (Settings)
-              </h3>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  value={atName}
-                  onChange={(e) => setAtName(e.target.value)}
-                  placeholder="Nazwa (np. 150K PA)"
-                  className="col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  value={atSplit}
-                  onChange={(e) => setAtSplit(e.target.value)}
-                  placeholder="Split %"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  value={atCons}
-                  onChange={(e) => setAtCons(e.target.value)}
-                  placeholder="Consistency %"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  value={atFlag}
-                  onChange={(e) => setAtFlag(e.target.value)}
-                  placeholder="Flag after payouts"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <button
-                  type="button"
-                  onClick={addAccountType}
-                  className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
-                >
-                  + Dodaj typ
-                </button>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-slate-300">
-                {(state?.accountTypes || []).map((at) => (
-                  <li
-                    key={at.id}
-                    className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2"
-                  >
-                    <span className="font-semibold text-white">{at.name}</span>
-                    <span className="text-slate-400">
-                      Split {at.profitSplitPct}% • Cons {at.consistencyLimitPct}%
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-
-            <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
-              <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Aktywne konta
-              </h3>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  value={accId}
-                  onChange={(e) => setAccId(e.target.value)}
-                  placeholder="Account ID"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  value={accType}
-                  onChange={(e) => setAccType(e.target.value)}
-                  placeholder="Typ konta"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  value={accProfit}
-                  onChange={(e) => setAccProfit(e.target.value)}
-                  placeholder="Profit USD"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  value={accMaxDaily}
-                  onChange={(e) => setAccMaxDaily(e.target.value)}
-                  placeholder="Max Daily Profit"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  value={accPayouts}
-                  onChange={(e) => setAccPayouts(e.target.value)}
-                  placeholder="Payouts count"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                />
-                <button
-                  type="button"
-                  onClick={addAccount}
-                  className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
-                >
-                  + Dodaj konto
-                </button>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs">
-                {(state?.accounts || []).map((a) => (
-                  <li
-                    key={a.id}
-                    className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2"
-                  >
-                    <div>
-                      <span className="font-semibold text-white">{a.id}</span>
-                      <span className="ml-2 text-slate-400">
-                        {a.accountType}
-                      </span>
-                    </div>
-                    <span
-                      className={
-                        a.alert.includes("⚠️")
-                          ? "font-bold text-amber-300"
-                          : "text-emerald-400"
-                      }
-                    >
-                      ${fmt(a.profit, 0)} • {a.alert}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          </div>
         </div>
       )}
 
+      {/* === AI ANALIZA BŁĘDÓW === */}
       {activeTab === "ai" && (
         <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
