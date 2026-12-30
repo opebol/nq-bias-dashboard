@@ -20,12 +20,7 @@ const RSS_FEEDS = [
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
-const DEFAULT_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-];
+const DEFAULT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 
 const KNOWN_MACRO_EVENTS: Record<string, string[]> = {
   "2026-12-09": [
@@ -63,6 +58,41 @@ function cleanJsonText(raw: string): string {
     .trim();
 }
 
+async function generateWithTimeout(
+  ai: GoogleGenAI,
+  modelName: string,
+  prompt: string,
+  schema: any,
+  timeoutMs = 6000
+): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: modelName,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: schema,
+        },
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timeout modelu ${modelName}`)),
+          timeoutMs
+        );
+      }),
+    ]);
+
+    if (!response?.text) {
+      throw new Error(`Model ${modelName} zwrócił pustą odpowiedź.`);
+    }
+    return cleanJsonText(response.text);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function generateWithFallback(
   ai: GoogleGenAI,
   prompt: string,
@@ -72,24 +102,14 @@ async function generateWithFallback(
 
   for (const modelName of DEFAULT_MODELS) {
     try {
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: schema,
-        },
-      });
-      if (response.text) {
-        return { text: cleanJsonText(response.text), modelUsed: modelName };
-      }
-      throw new Error(`Model ${modelName} zwrócił pustą odpowiedź.`);
+      const text = await generateWithTimeout(ai, modelName, prompt, schema, 6000);
+      return { text, modelUsed: modelName };
     } catch (err: any) {
       lastError = err;
     }
   }
 
-  throw lastError || new Error("Żaden model AI z listy nie był dostępny.");
+  throw lastError || new Error("Żaden model AI nie odpowiedział na czas.");
 }
 
 async function searchLangSearchQuery(
@@ -107,22 +127,22 @@ async function searchLangSearchQuery(
       body: JSON.stringify({
         query,
         freshness,
-        summary: true,
-        count: 4,
+        summary: false,
+        count: 5,
       }),
       cache: "no-store",
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(3000),
     });
 
     if (!res.ok) return [];
     const json = await res.json();
     const values: any[] = json?.data?.webPages?.value || [];
 
-    return values.slice(0, 3).map((item) => ({
+    return values.slice(0, 5).map((item) => ({
       query,
       title: String(item?.name || ""),
       url: String(item?.url || ""),
-      snippet: String(item?.summary || item?.snippet || "").slice(0, 260),
+      snippet: String(item?.snippet || item?.summary || "").slice(0, 260),
       datePublished: item?.datePublished ? String(item.datePublished) : undefined,
     }));
   } catch {
@@ -143,29 +163,12 @@ async function getLangSearchContext(
     ? "noLimit"
     : "oneWeek";
 
-  const queries = [
-    `CME Nasdaq MNQ trading hours holiday early close ${targetKey}`,
-    `US economic calendar CPI PPI FOMC NFP jobless claims bank holiday ${targetKey}`,
-  ];
-
-  const batches = await Promise.all(
-    queries.map((q) => searchLangSearchQuery(apiKey, q, freshness))
-  );
-
-  const flat = batches.flat();
-  const seen = new Set<string>();
-  const deduped: SearchSnippet[] = [];
-
-  for (const r of flat) {
-    const key = r.url || r.title;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    deduped.push(r);
-  }
+  const query = `CME Nasdaq MNQ trading hours US bank holiday early close CPI PPI FOMC NFP ${targetKey}`;
+  const results = await searchLangSearchQuery(apiKey, query, freshness);
 
   return {
-    results: deduped.slice(0, 8),
-    used: deduped.length > 0,
+    results,
+    used: results.length > 0,
   };
 }
 
@@ -176,7 +179,7 @@ async function getHeadlines() {
       try {
         const res = await fetch(url, {
           cache: "no-store",
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(3000),
         });
         if (!res.ok) return;
         const xml = await res.text();
