@@ -67,6 +67,11 @@ export type MistakeAnalysis = {
 
 const REDIS_KEY = "mnq:journal:state:v1";
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const FALLBACK_GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.0-flash",
+];
 
 class RedisConfigError extends Error {
   constructor(message?: string) {
@@ -80,6 +85,10 @@ class RedisConfigError extends Error {
 
 function cleanEnvValue(v?: string): string {
   return (v || "").trim().replace(/^["']|["']$/g, "");
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function getSeedSetups(): string[] {
@@ -219,6 +228,17 @@ function extractJsonObject(raw: string): string {
   return trimmed;
 }
 
+function isRetryableGeminiError(status: number, message: string): boolean {
+  if ([429, 500, 503, 504].includes(status)) return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("unavailable") ||
+    lower.includes("try again later")
+  );
+}
+
 function postGeminiHttps(
   model: string,
   apiKey: string,
@@ -259,6 +279,39 @@ function postGeminiHttps(
     req.write(body);
     req.end();
   });
+}
+
+async function callGeminiWithFallback(
+  primaryModel: string,
+  apiKey: string,
+  payload: unknown
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown>; modelUsed: string }> {
+  const models = Array.from(new Set([primaryModel, ...FALLBACK_GEMINI_MODELS]));
+  let lastResult: { ok: boolean; status: number; data: Record<string, unknown>; modelUsed: string } = {
+    ok: false,
+    status: 503,
+    data: { error: { message: "Brak odpowiedzi z Gemini API." } },
+    modelUsed: primaryModel,
+  };
+
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await postGeminiHttps(model, apiKey, payload);
+      lastResult = { ...res, modelUsed: model };
+      if (res.ok) return lastResult;
+
+      const errMsg =
+        ((res.data?.error as { message?: string } | undefined)?.message as string | undefined) || "";
+      if (!isRetryableGeminiError(res.status, errMsg)) {
+        break;
+      }
+      if (attempt === 0) {
+        await sleep(1200);
+      }
+    }
+  }
+
+  return lastResult;
 }
 
 export async function GET() {
@@ -344,7 +397,7 @@ export async function POST(req: Request) {
         ? rawModel
         : DEFAULT_GEMINI_MODEL;
 
-      const geminiRes = await postGeminiHttps(cleanModel, apiKey, {
+      const geminiRes = await callGeminiWithFallback(cleanModel, apiKey, {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: "application/json",
@@ -380,7 +433,7 @@ export async function POST(req: Request) {
           setupActions: Array.isArray(analysis.setupActions) ? analysis.setupActions : [],
           nextSessionRules: Array.isArray(analysis.nextSessionRules) ? analysis.nextSessionRules : [],
         },
-        modelUsed: cleanModel,
+        modelUsed: geminiRes.modelUsed,
         analyzedCount: trades.length,
       });
     }
