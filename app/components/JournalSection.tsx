@@ -130,7 +130,7 @@ function calcConsistency(account: AccountEntry) {
 
 function getCurrentWeekRange(now = new Date()): { start: Date; end: Date } {
   const local = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const day = local.getDay(); // 0 = Sun, 1 = Mon...
+  const day = local.getDay();
   const diffToMonday = day === 0 ? -6 : 1 - day;
   const start = new Date(local);
   start.setDate(local.getDate() + diffToMonday);
@@ -341,6 +341,28 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       }
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "Błąd zapisu.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function restoreSeedTrades() {
+    setSaving(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/journal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "seed_trades" }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Błąd przywracania seeda.");
+      setState(json);
+      setMsg("Przywrócono trade'y z journalSeed.ts");
+      setTimeout(() => setMsg(null), 2500);
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Błąd przywracania seeda.");
     } finally {
       setSaving(false);
     }
@@ -865,6 +887,12 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               >
                 Import JSON
               </button>
+              <button
+                type="button" disabled={saving} onClick={restoreSeedTrades}
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                Przywróć seed
+              </button>
               <input
                 ref={importInputRef} type="file" accept="application/json"
                 onChange={importJson} className="hidden"
@@ -1169,7 +1197,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                           <td className="py-2 font-semibold uppercase text-slate-200">
                             {isEditing ? (
                               <select value={editDraft.setup} onChange={(e) => setEditDraft((d) => ({ ...d, setup: e.target.value }))} className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs uppercase text-white">
-                                {setupList.map((s) => <option key={s} value={s}>{s}</option>)}
+                                {setupList.map((s) => <option key={s} value={s} className="uppercase">{s}</option>)}
                               </select>
                             ) : t.setup}
                           </td>
