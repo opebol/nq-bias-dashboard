@@ -87,6 +87,32 @@ function rrToOutcome(rr: number): TradeOutcome {
   return "BE";
 }
 
+function monthIndex(month: string): number {
+  const idx = MONTHS.findIndex((m) => m.toLowerCase() === month.trim().toLowerCase());
+  return idx >= 0 ? idx : 0;
+}
+
+function parseDayNumber(day?: string): number {
+  if (!day) return 0;
+  const match = day.match(/\d+/);
+  return match ? parseInt(match[0], 10) : 0;
+}
+
+function compareTradesDesc(a: TradeEntry, b: TradeEntry, indexA: number, indexB: number): number {
+  if (b.year !== a.year) return b.year - a.year;
+  const mDiff = monthIndex(b.month) - monthIndex(a.month);
+  if (mDiff !== 0) return mDiff;
+  const dDiff = parseDayNumber(b.day) - parseDayNumber(a.day);
+  if (dDiff !== 0) return dDiff;
+  return indexB - indexA;
+}
+
+function buildAccountAlert(profit: number, maxDailyProfit: number, consLimit: number): string {
+  if (profit <= 0) return "OK";
+  const ratio = (maxDailyProfit / profit) * 100;
+  return ratio > consLimit ? `⚠️ ${ratio.toFixed(0)}% > ${consLimit}%` : "OK";
+}
+
 function calcConsistency(account: AccountEntry) {
   const limit = Number(account.consistencyLimitPct) || 30;
   if (account.profit <= 0) {
@@ -100,6 +126,20 @@ function calcConsistency(account: AccountEntry) {
     over,
     label: over ? `${pct.toFixed(0)}% > ${limit}%` : `${pct.toFixed(0)}% / ${limit}%`,
   };
+}
+
+function getCurrentWeekRange(now = new Date()): { start: Date; end: Date } {
+  const local = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = local.getDay(); // 0 = Sun, 1 = Mon...
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const start = new Date(local);
+  start.setDate(local.getDate() + diffToMonday);
+  start.setHours(0, 0, 0, 0);
+
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  end.setHours(23, 59, 59, 999);
+  return { start, end };
 }
 
 function EquityChart({ points }: { points: { label: string; value: number }[] }) {
@@ -187,25 +227,30 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [dashYear, setDashYear] = useState<"ALL" | 2026 | 2027>("ALL");
   const [payoutYear, setPayoutYear] = useState<2026 | 2027>(2026);
 
+  // Trade form
   const [tMonth, setTMonth] = useState("December");
   const [tDay, setTDay] = useState(String(new Date().getDate()));
   const [tSetup, setTSetup] = useState<string>(SPREADSHEET_SETUPS[0]);
   const [tRr, setTRr] = useState("3");
   const [tNotes, setTNotes] = useState("");
 
+  // Setups manager
   const [newSetupName, setNewSetupName] = useState("");
   const [showSetupManager, setShowSetupManager] = useState(false);
 
+  // Trade filters
   const [filterMonth, setFilterMonth] = useState("ALL");
   const [filterSetup, setFilterSetup] = useState("ALL");
   const [filterOutcome, setFilterOutcome] = useState<"ALL" | TradeOutcome>("ALL");
   const [filterQuery, setFilterQuery] = useState("");
 
+  // Trade edit
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState({
     month: "December", day: "", setup: "bpr", rr: "0", notes: "",
   });
 
+  // Payout form & edit
   const [pAccountId, setPAccountId] = useState("");
   const [pDate, setPDate] = useState(
     new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" })
@@ -215,20 +260,37 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [pRate, setPRate] = useState("4.00");
   const [pTax, setPTax] = useState("19");
   const [pInvoice, setPInvoice] = useState("");
+  const [editingPayoutId, setEditingPayoutId] = useState<string | null>(null);
+  const [payoutDraft, setPayoutDraft] = useState({
+    accountId: "", date: "", grossUsd: "", profitSplitPct: "90", usdPlnRate: "4.00", taxRatePct: "19", invoice: "",
+  });
 
+  // Tax
   const [defaultTaxInput, setDefaultTaxInput] = useState("19");
+
+  // Account types form & edit
   const [atName, setAtName] = useState("");
   const [atSplit, setAtSplit] = useState("90");
   const [atFlag, setAtFlag] = useState("3");
   const [atCons, setAtCons] = useState("30");
+  const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
+  const [typeDraft, setTypeDraft] = useState({
+    name: "", profitSplitPct: "90", flagAfterPayouts: "3", consistencyLimitPct: "30",
+  });
 
+  // Accounts form & edit
   const [accId, setAccId] = useState("");
   const [accType, setAccType] = useState("50K Eval / PA");
   const [accCons, setAccCons] = useState("30");
   const [accProfit, setAccProfit] = useState("0");
   const [accMaxDaily, setAccMaxDaily] = useState("0");
   const [accPayouts, setAccPayouts] = useState("0");
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [accountDraft, setAccountDraft] = useState({
+    id: "", accountType: "50K Eval / PA", consistencyLimitPct: "30", profit: "0", maxDailyProfit: "0", payouts: "0",
+  });
 
+  // AI
   const [aiYear, setAiYear] = useState<"ALL" | 2026 | 2027>(2026);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<MistakeAnalysis | null>(null);
@@ -303,6 +365,20 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     return trades.filter((t) => Number(t.year) === dashYear);
   }, [trades, dashYear]);
 
+  const weekR = useMemo(() => {
+    const { start, end } = getCurrentWeekRange();
+    return trades.reduce((sum, t) => {
+      const mIdx = monthIndex(t.month);
+      const dayNum = parseDayNumber(t.day);
+      if (!dayNum) return sum;
+      const dt = new Date(Number(t.year), mIdx, dayNum, 12, 0, 0);
+      if (dt >= start && dt <= end) {
+        return sum + (Number(t.rr) || 0);
+      }
+      return sum;
+    }, 0);
+  }, [trades]);
+
   const stats = useMemo(() => {
     const total = filteredTrades.length;
     const wins = filteredTrades.filter((t) => t.outcome === "WIN").length;
@@ -316,9 +392,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     const pureWinRate = wins + losses > 0 ? (wins / (wins + losses)) * 100 : 0;
     const avgWinR = wins > 0 ? grossWinR / wins : 0;
     const profitFactor = grossLossR > 0 ? grossWinR / grossLossR : grossWinR > 0 ? 99 : 0;
-    const missingNotesCount = filteredTrades.filter(
-      (t) => t.outcome !== "WIN" && !(t.notes || "").trim()
-    ).length;
 
     let maxWinStreak = 0, maxLossStreak = 0, curW = 0, curL = 0;
     let runningR = 0, peakR = 0, maxDrawdownR = 0;
@@ -369,7 +442,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
     return {
       total, wins, losses, be, totalR, pureWinRate, avgWinR, profitFactor,
-      missingNotesCount, maxDrawdownR, maxWinStreak, maxLossStreak, eqPoints,
+      maxDrawdownR, maxWinStreak, maxLossStreak, eqPoints,
       setupRows: Array.from(setupMap.values()).sort((a, b) => b.r - a.r),
       monthRows,
     };
@@ -378,6 +451,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const payoutRows = useMemo(() => {
     return (state?.payouts || [])
       .filter((p) => p.date?.startsWith(String(payoutYear)))
+      .slice()
+      .sort((a, b) => b.date.localeCompare(a.date))
       .map((p) => {
         const shareUsd = (p.grossUsd * p.profitSplitPct) / 100;
         const taxUsd = shareUsd * (p.taxRatePct / 100);
@@ -526,6 +601,141 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     saveState({ ...state, defaultTaxRatePct: tax }, "Zapisano Default Tax Rate");
   }
 
+  // Account Types CRUD
+  function addAccountType() {
+    if (!state || !atName.trim()) return;
+    const entry: AccountTypeSetting = {
+      id: uid(), name: atName.trim(),
+      profitSplitPct: parseFloat(atSplit) || 90,
+      flagAfterPayouts: parseInt(atFlag, 10) || 3,
+      consistencyLimitPct: parseFloat(atCons) || 30,
+    };
+    saveState({ ...state, accountTypes: [...state.accountTypes, entry] }, "Typ konta dodany");
+    setAtName("");
+  }
+
+  function startEditType(at: AccountTypeSetting) {
+    setEditingTypeId(at.id);
+    setTypeDraft({
+      name: at.name,
+      profitSplitPct: String(at.profitSplitPct),
+      flagAfterPayouts: String(at.flagAfterPayouts),
+      consistencyLimitPct: String(at.consistencyLimitPct),
+    });
+  }
+
+  function saveEditType(id: string) {
+    if (!state || !typeDraft.name.trim()) return;
+    const oldType = state.accountTypes.find((t) => t.id === id);
+    const nextName = typeDraft.name.trim();
+    const nextTypes = state.accountTypes.map((t) =>
+      t.id === id
+        ? {
+            ...t,
+            name: nextName,
+            profitSplitPct: parseFloat(typeDraft.profitSplitPct) || 90,
+            flagAfterPayouts: parseInt(typeDraft.flagAfterPayouts, 10) || 3,
+            consistencyLimitPct: parseFloat(typeDraft.consistencyLimitPct) || 30,
+          }
+        : t
+    );
+    const nextAccounts = oldType
+      ? state.accounts.map((a) => (a.accountType === oldType.name ? { ...a, accountType: nextName } : a))
+      : state.accounts;
+    setEditingTypeId(null);
+    saveState({ ...state, accountTypes: nextTypes, accounts: nextAccounts }, "Typ konta zaktualizowany");
+  }
+
+  function deleteAccountType(id: string) {
+    if (!state) return;
+    const target = state.accountTypes.find((t) => t.id === id);
+    if (target && state.accounts.some((a) => a.accountType === target.name)) {
+      setErr(`Nie można usunąć "${target.name}" — przypisany do konta.`);
+      return;
+    }
+    if (editingTypeId === id) setEditingTypeId(null);
+    saveState({ ...state, accountTypes: state.accountTypes.filter((t) => t.id !== id) }, "Typ konta usunięty");
+  }
+
+  // Accounts CRUD
+  function addAccount() {
+    if (!state || !accId.trim()) return;
+    const cleanId = accId.trim();
+    if (state.accounts.some((a) => a.id === cleanId)) {
+      setErr(`Konto "${cleanId}" już istnieje.`);
+      return;
+    }
+    const profit = parseFloat(accProfit) || 0;
+    const maxDailyProfit = parseFloat(accMaxDaily) || 0;
+    const consLimit = parseFloat(accCons) || 30;
+    const entry: AccountEntry = {
+      id: cleanId, accountType: accType, consistencyLimitPct: consLimit,
+      profit, maxDailyProfit, payouts: parseInt(accPayouts, 10) || 0,
+      alert: buildAccountAlert(profit, maxDailyProfit, consLimit),
+    };
+    const nextState = { ...state, accounts: [...state.accounts, entry] };
+    if (!pAccountId) {
+      setPAccountId(entry.id);
+      const typeCfg = state.accountTypes.find((at) => at.name === entry.accountType);
+      if (typeCfg) setPSplit(String(typeCfg.profitSplitPct));
+    }
+    saveState(nextState, "Konto dodane");
+    setAccId("");
+  }
+
+  function startEditAccount(a: AccountEntry) {
+    setEditingAccountId(a.id);
+    setAccountDraft({
+      id: a.id,
+      accountType: a.accountType,
+      consistencyLimitPct: String(a.consistencyLimitPct),
+      profit: String(a.profit),
+      maxDailyProfit: String(a.maxDailyProfit),
+      payouts: String(a.payouts),
+    });
+  }
+
+  function saveEditAccount(originalId: string) {
+    if (!state || !accountDraft.id.trim()) return;
+    const nextId = accountDraft.id.trim();
+    if (nextId !== originalId && state.accounts.some((a) => a.id === nextId)) {
+      setErr(`Konto "${nextId}" już istnieje.`);
+      return;
+    }
+    const profit = parseFloat(accountDraft.profit) || 0;
+    const maxDailyProfit = parseFloat(accountDraft.maxDailyProfit) || 0;
+    const consLimit = parseFloat(accountDraft.consistencyLimitPct) || 30;
+    const nextAccounts = state.accounts.map((a) =>
+      a.id === originalId
+        ? {
+            ...a,
+            id: nextId,
+            accountType: accountDraft.accountType,
+            consistencyLimitPct: consLimit,
+            profit,
+            maxDailyProfit,
+            payouts: parseInt(accountDraft.payouts, 10) || 0,
+            alert: buildAccountAlert(profit, maxDailyProfit, consLimit),
+          }
+        : a
+    );
+    const nextPayouts = state.payouts.map((p) =>
+      p.accountId === originalId ? { ...p, accountId: nextId } : p
+    );
+    if (pAccountId === originalId) setPAccountId(nextId);
+    setEditingAccountId(null);
+    saveState({ ...state, accounts: nextAccounts, payouts: nextPayouts }, "Konto zaktualizowane");
+  }
+
+  function deleteAccount(id: string) {
+    if (!state) return;
+    if (editingAccountId === id) setEditingAccountId(null);
+    const nextAccounts = state.accounts.filter((a) => a.id !== id);
+    if (pAccountId === id) setPAccountId(nextAccounts[0]?.id || "");
+    saveState({ ...state, accounts: nextAccounts }, "Konto usunięte");
+  }
+
+  // Payouts CRUD
   function addPayout() {
     if (!state) return;
     const grossUsd = parseFloat(pGross.replace(",", ".")) || 0;
@@ -545,37 +755,43 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     setPInvoice("");
   }
 
-  function addAccountType() {
-    if (!state || !atName.trim()) return;
-    const entry: AccountTypeSetting = {
-      id: uid(), name: atName.trim(),
-      profitSplitPct: parseFloat(atSplit) || 90,
-      flagAfterPayouts: parseInt(atFlag, 10) || 3,
-      consistencyLimitPct: parseFloat(atCons) || 30,
-    };
-    saveState({ ...state, accountTypes: [...state.accountTypes, entry] }, "Typ konta dodany");
-    setAtName("");
+  function startEditPayout(p: PayoutEntry) {
+    setEditingPayoutId(p.id);
+    setPayoutDraft({
+      accountId: p.accountId,
+      date: p.date,
+      grossUsd: String(p.grossUsd),
+      profitSplitPct: String(p.profitSplitPct),
+      usdPlnRate: String(p.usdPlnRate),
+      taxRatePct: String(p.taxRatePct),
+      invoice: p.invoice || "",
+    });
   }
 
-  function addAccount() {
-    if (!state || !accId.trim()) return;
-    const profit = parseFloat(accProfit) || 0;
-    const maxDailyProfit = parseFloat(accMaxDaily) || 0;
-    const consLimit = parseFloat(accCons) || 30;
-    const ratio = profit > 0 ? (maxDailyProfit / profit) * 100 : 0;
-    const alert = profit > 0 && ratio > consLimit ? `⚠️ ${ratio.toFixed(0)}% > ${consLimit}%` : "OK";
-    const entry: AccountEntry = {
-      id: accId.trim(), accountType: accType, consistencyLimitPct: consLimit,
-      profit, maxDailyProfit, payouts: parseInt(accPayouts, 10) || 0, alert,
-    };
-    const nextState = { ...state, accounts: [...state.accounts, entry] };
-    if (!pAccountId) {
-      setPAccountId(entry.id);
-      const typeCfg = state.accountTypes.find((at) => at.name === entry.accountType);
-      if (typeCfg) setPSplit(String(typeCfg.profitSplitPct));
-    }
-    saveState(nextState, "Konto dodane");
-    setAccId("");
+  function saveEditPayout(id: string) {
+    if (!state) return;
+    const nextPayouts = state.payouts.map((p) =>
+      p.id === id
+        ? {
+            ...p,
+            accountId: payoutDraft.accountId,
+            date: payoutDraft.date,
+            grossUsd: parseFloat(payoutDraft.grossUsd.replace(",", ".")) || 0,
+            profitSplitPct: parseFloat(payoutDraft.profitSplitPct.replace(",", ".")) || 90,
+            usdPlnRate: parseFloat(payoutDraft.usdPlnRate.replace(",", ".")) || 4,
+            taxRatePct: parseFloat(payoutDraft.taxRatePct.replace(",", ".")) || state.defaultTaxRatePct,
+            invoice: payoutDraft.invoice.trim(),
+          }
+        : p
+    );
+    setEditingPayoutId(null);
+    saveState({ ...state, payouts: nextPayouts }, "Payout zaktualizowany");
+  }
+
+  function deletePayout(id: string) {
+    if (!state) return;
+    if (editingPayoutId === id) setEditingPayoutId(null);
+    saveState({ ...state, payouts: state.payouts.filter((p) => p.id !== id) }, "Payout usunięty");
   }
 
   async function runAiAnalysis() {
@@ -677,7 +893,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               { label: "Total Trades", value: `${stats.total} (${stats.wins}W / ${stats.losses}L / ${stats.be}BE)`, accent: "text-slate-100" },
               { label: "Avg Win (R)", value: `${fmt(stats.avgWinR, 2)} R`, accent: "text-emerald-300" },
               { label: "Streaks (W / L)", value: `${stats.maxWinStreak} / ${stats.maxLossStreak}`, accent: "text-amber-300" },
-              { label: "Brak notatki (L/BE)", value: String(stats.missingNotesCount), accent: stats.missingNotesCount > 0 ? "text-amber-300" : "text-emerald-400" },
+              { label: "Total R (this week)", value: `${weekR >= 0 ? "+" : ""}${fmt(weekR, 1)} R`, accent: weekR >= 0 ? "text-emerald-400" : "text-rose-400" },
             ].map((k) => (
               <div key={k.label} className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-4">
                 <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">{k.label}</div>
@@ -794,17 +1010,18 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       {(activeTab === "2026" || activeTab === "2027") && (() => {
         const yearNum: 2026 | 2027 = activeTab === "2026" ? 2026 : 2027;
         const yearTrades = trades
-          .filter((t) => Number(t.year) === yearNum)
-          .filter((t) => (filterMonth === "ALL" ? true : t.month === filterMonth))
-          .filter((t) => (filterSetup === "ALL" ? true : t.setup.toLowerCase() === filterSetup.toLowerCase()))
-          .filter((t) => (filterOutcome === "ALL" ? true : t.outcome === filterOutcome))
-          .filter((t) => {
+          .map((t, idx) => ({ t, idx }))
+          .filter(({ t }) => Number(t.year) === yearNum)
+          .filter(({ t }) => (filterMonth === "ALL" ? true : t.month === filterMonth))
+          .filter(({ t }) => (filterSetup === "ALL" ? true : t.setup.toLowerCase() === filterSetup.toLowerCase()))
+          .filter(({ t }) => (filterOutcome === "ALL" ? true : t.outcome === filterOutcome))
+          .filter(({ t }) => {
             const q = filterQuery.trim().toLowerCase();
             if (!q) return true;
             return (t.notes || "").toLowerCase().includes(q) || (t.day || "").toLowerCase().includes(q) || t.setup.toLowerCase().includes(q);
           })
-          .slice()
-          .reverse();
+          .sort((a, b) => compareTradesDesc(a.t, b.t, a.idx, b.idx))
+          .map(({ t }) => t);
 
         return (
           <div className="space-y-5">
@@ -898,7 +1115,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  NQ Trading Journal — {yearNum} ({yearTrades.length} wpisów)
+                  MNQ Trading Journal — {yearNum} ({yearTrades.length} wpisów • malejąco)
                 </h3>
                 <div className="flex flex-wrap gap-2 text-xs">
                   <select value={filterMonth} onChange={(e) => setFilterMonth(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-white">
@@ -1018,6 +1235,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           </section>
 
           <div className="grid gap-5 lg:grid-cols-2">
+            {/* B. Account Types CRUD */}
             <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
               <div className="mb-3">
                 <div className="text-[11px] font-bold uppercase tracking-widest text-cyan-400">B. Account Types</div>
@@ -1049,23 +1267,57 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       <th className="py-1.5">Account Type</th>
                       <th className="py-1.5 text-right">Split %</th>
                       <th className="py-1.5 text-right">Flag</th>
-                      <th className="py-1.5 text-right">Consistency %</th>
+                      <th className="py-1.5 text-right">Cons %</th>
+                      <th className="py-1.5 text-right">Akcje</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {(state?.accountTypes || []).map((at) => (
-                      <tr key={at.id}>
-                        <td className="py-2 font-semibold text-white">{at.name}</td>
-                        <td className="py-2 text-right text-emerald-300">{at.profitSplitPct}%</td>
-                        <td className="py-2 text-right text-slate-300">{at.flagAfterPayouts}</td>
-                        <td className="py-2 text-right text-amber-300">{at.consistencyLimitPct}%</td>
-                      </tr>
-                    ))}
+                    {(state?.accountTypes || []).map((at) => {
+                      const isEditing = editingTypeId === at.id;
+                      return (
+                        <tr key={at.id}>
+                          <td className="py-2 font-semibold text-white">
+                            {isEditing ? (
+                              <input value={typeDraft.name} onChange={(e) => setTypeDraft((d) => ({ ...d, name: e.target.value }))} className="w-32 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-white" />
+                            ) : at.name}
+                          </td>
+                          <td className="py-2 text-right text-emerald-300">
+                            {isEditing ? (
+                              <input value={typeDraft.profitSplitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className="w-14 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-right text-xs text-white" />
+                            ) : `${at.profitSplitPct}%`}
+                          </td>
+                          <td className="py-2 text-right text-slate-300">
+                            {isEditing ? (
+                              <input value={typeDraft.flagAfterPayouts} onChange={(e) => setTypeDraft((d) => ({ ...d, flagAfterPayouts: e.target.value }))} className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-right text-xs text-white" />
+                            ) : at.flagAfterPayouts}
+                          </td>
+                          <td className="py-2 text-right text-amber-300">
+                            {isEditing ? (
+                              <input value={typeDraft.consistencyLimitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, consistencyLimitPct: e.target.value }))} className="w-14 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-right text-xs text-white" />
+                            ) : `${at.consistencyLimitPct}%`}
+                          </td>
+                          <td className="whitespace-nowrap py-2 text-right">
+                            {isEditing ? (
+                              <div className="inline-flex gap-2">
+                                <button type="button" onClick={() => saveEditType(at.id)} className="font-semibold text-emerald-400">Zapisz</button>
+                                <button type="button" onClick={() => setEditingTypeId(null)} className="text-slate-400">Anuluj</button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex gap-2">
+                                <button type="button" onClick={() => startEditType(at)} className="text-cyan-400 hover:text-cyan-300">Edytuj</button>
+                                <button type="button" onClick={() => deleteAccountType(at.id)} className="text-rose-400/80 hover:text-rose-300">Usuń</button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </section>
 
+            {/* C. Accounts CRUD + Consistency bar */}
             <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
               <div className="mb-3">
                 <div className="text-[11px] font-bold uppercase tracking-widest text-amber-400">C. Accounts</div>
@@ -1102,35 +1354,59 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               </div>
               <div className="space-y-2.5">
                 {(state?.accounts || []).map((a) => {
+                  const isEditing = editingAccountId === a.id;
                   const c = calcConsistency(a);
                   const fillPct = Math.min(100, Math.max(0, c.pct));
                   const limitPos = Math.min(100, Math.max(0, c.limit));
                   return (
                     <div key={a.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-bold text-white">{a.id}</span>
-                          <span className="ml-2 text-slate-400">{a.accountType}</span>
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                            <input value={accountDraft.id} onChange={(e) => setAccountDraft((d) => ({ ...d, id: e.target.value }))} className="rounded border border-slate-700 bg-[#0d1320] px-2 py-1 text-white" placeholder="ID" />
+                            <select value={accountDraft.accountType} onChange={(e) => setAccountDraft((d) => ({ ...d, accountType: e.target.value }))} className="rounded border border-slate-700 bg-[#0d1320] px-2 py-1 text-white">
+                              {(state?.accountTypes || []).map((at) => <option key={at.id} value={at.name}>{at.name}</option>)}
+                            </select>
+                            <input value={accountDraft.consistencyLimitPct} onChange={(e) => setAccountDraft((d) => ({ ...d, consistencyLimitPct: e.target.value }))} className="rounded border border-slate-700 bg-[#0d1320] px-2 py-1 text-white" placeholder="Cons %" />
+                            <input value={accountDraft.profit} onChange={(e) => setAccountDraft((d) => ({ ...d, profit: e.target.value }))} className="rounded border border-slate-700 bg-[#0d1320] px-2 py-1 text-white" placeholder="Profit" />
+                            <input value={accountDraft.maxDailyProfit} onChange={(e) => setAccountDraft((d) => ({ ...d, maxDailyProfit: e.target.value }))} className="rounded border border-slate-700 bg-[#0d1320] px-2 py-1 text-white" placeholder="Max Daily" />
+                            <input value={accountDraft.payouts} onChange={(e) => setAccountDraft((d) => ({ ...d, payouts: e.target.value }))} className="rounded border border-slate-700 bg-[#0d1320] px-2 py-1 text-white" placeholder="Payouts" />
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => saveEditAccount(a.id)} className="font-semibold text-emerald-400">Zapisz</button>
+                            <button type="button" onClick={() => setEditingAccountId(null)} className="text-slate-400">Anuluj</button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-emerald-300">${fmt(a.profit, 0)}</span>
-                          <span className="text-slate-400">Max D: ${fmt(a.maxDailyProfit, 0)}</span>
-                          <span className={`font-semibold ${c.over ? "text-rose-400" : "text-emerald-400"}`}>
-                            {c.label}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="relative mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className={`h-full transition-all ${c.over ? "bg-rose-500" : "bg-emerald-500"}`}
-                          style={{ width: `${fillPct}%` }}
-                        />
-                        <div
-                          className="absolute top-0 bottom-0 w-0.5 bg-amber-300"
-                          style={{ left: `${limitPos}%` }}
-                          title={`Limit consistency: ${c.limit}%`}
-                        />
-                      </div>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-bold text-white">{a.id}</span>
+                              <span className="ml-2 text-slate-400">{a.accountType}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3">
+                              <span className="text-emerald-300">${fmt(a.profit, 0)}</span>
+                              <span className="text-slate-400">Max D: ${fmt(a.maxDailyProfit, 0)}</span>
+                              <span className={`font-semibold ${c.over ? "text-rose-400" : "text-emerald-400"}`}>
+                                {c.label}
+                              </span>
+                              <button type="button" onClick={() => startEditAccount(a)} className="text-cyan-400 hover:text-cyan-300">Edytuj</button>
+                              <button type="button" onClick={() => deleteAccount(a.id)} className="text-rose-400/80 hover:text-rose-300">Usuń</button>
+                            </div>
+                          </div>
+                          <div className="relative mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                            <div
+                              className={`h-full transition-all ${c.over ? "bg-rose-500" : "bg-emerald-500"}`}
+                              style={{ width: `${fillPct}%` }}
+                            />
+                            <div
+                              className="absolute top-0 bottom-0 w-0.5 bg-amber-300"
+                              style={{ left: `${limitPos}%` }}
+                              title={`Limit consistency: ${c.limit}%`}
+                            />
+                          </div>
+                        </>
+                      )}
                     </div>
                   );
                 })}
@@ -1141,6 +1417,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             </section>
           </div>
 
+          {/* PAYOUTS CRUD */}
           <section className="rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1205,22 +1482,61 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <th className="py-2 text-right">Final USD</th>
                     <th className="py-2 text-right">Final PLN</th>
                     <th className="py-2">Invoice</th>
+                    <th className="py-2 text-right">Akcje</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {payoutRows.map((r) => (
-                    <tr key={r.id}>
-                      <td className="py-2 font-semibold text-white">{r.accountId}</td>
-                      <td className="py-2 text-slate-400">{r.date}</td>
-                      <td className="py-2 text-right text-slate-200">${fmt(r.grossUsd)}</td>
-                      <td className="py-2 text-right text-slate-400">{r.profitSplitPct}%</td>
-                      <td className="py-2 text-right text-emerald-300">${fmt(r.shareUsd)}</td>
-                      <td className="py-2 text-right text-rose-300">-${fmt(r.taxUsd)}</td>
-                      <td className="py-2 text-right font-bold text-emerald-400">${fmt(r.finalUsd)}</td>
-                      <td className="py-2 text-right font-bold text-cyan-300">{fmt(r.finalPln)} zł</td>
-                      <td className="py-2 text-slate-400">{r.invoice || "—"}</td>
-                    </tr>
-                  ))}
+                  {payoutRows.map((r) => {
+                    const isEditing = editingPayoutId === r.id;
+                    return (
+                      <tr key={r.id}>
+                        <td className="py-2 font-semibold text-white">
+                          {isEditing ? (
+                            <select value={payoutDraft.accountId} onChange={(e) => setPayoutDraft((d) => ({ ...d, accountId: e.target.value }))} className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-white">
+                              {(state?.accounts || []).map((a) => <option key={a.id} value={a.id}>{a.id}</option>)}
+                            </select>
+                          ) : r.accountId}
+                        </td>
+                        <td className="py-2 text-slate-400">
+                          {isEditing ? (
+                            <input type="date" value={payoutDraft.date} onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))} className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-white" />
+                          ) : r.date}
+                        </td>
+                        <td className="py-2 text-right text-slate-200">
+                          {isEditing ? (
+                            <input value={payoutDraft.grossUsd} onChange={(e) => setPayoutDraft((d) => ({ ...d, grossUsd: e.target.value }))} className="w-20 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-right text-xs text-white" />
+                          ) : `$${fmt(r.grossUsd)}`}
+                        </td>
+                        <td className="py-2 text-right text-slate-400">
+                          {isEditing ? (
+                            <input value={payoutDraft.profitSplitPct} onChange={(e) => setPayoutDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className="w-14 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-right text-xs text-white" />
+                          ) : `${r.profitSplitPct}%`}
+                        </td>
+                        <td className="py-2 text-right text-emerald-300">${fmt(r.shareUsd)}</td>
+                        <td className="py-2 text-right text-rose-300">-${fmt(r.taxUsd)}</td>
+                        <td className="py-2 text-right font-bold text-emerald-400">${fmt(r.finalUsd)}</td>
+                        <td className="py-2 text-right font-bold text-cyan-300">{fmt(r.finalPln)} zł</td>
+                        <td className="py-2 text-slate-400">
+                          {isEditing ? (
+                            <input value={payoutDraft.invoice} onChange={(e) => setPayoutDraft((d) => ({ ...d, invoice: e.target.value }))} className="w-20 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-white" />
+                          ) : (r.invoice || "—")}
+                        </td>
+                        <td className="whitespace-nowrap py-2 text-right">
+                          {isEditing ? (
+                            <div className="inline-flex gap-2">
+                              <button type="button" onClick={() => saveEditPayout(r.id)} className="font-semibold text-emerald-400">Zapisz</button>
+                              <button type="button" onClick={() => setEditingPayoutId(null)} className="text-slate-400">Anuluj</button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex gap-2">
+                              <button type="button" onClick={() => startEditPayout(r)} className="text-cyan-400 hover:text-cyan-300">Edytuj</button>
+                              <button type="button" onClick={() => deletePayout(r.id)} className="text-rose-400/80 hover:text-rose-300">Usuń</button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                   <tr className="border-t-2 border-slate-700 bg-slate-950/60 font-bold text-white">
                     <td className="py-2.5" colSpan={2}>TOTAL ({payoutTotals.count})</td>
                     <td className="py-2.5 text-right">${fmt(payoutTotals.grossUsd)}</td>
@@ -1229,7 +1545,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <td className="py-2.5 text-right text-rose-300">-${fmt(payoutTotals.taxUsd)}</td>
                     <td className="py-2.5 text-right text-emerald-400">${fmt(payoutTotals.finalUsd)}</td>
                     <td className="py-2.5 text-right text-cyan-300">{fmt(payoutTotals.finalPln)} zł</td>
-                    <td />
+                    <td colSpan={2} />
                   </tr>
                 </tbody>
               </table>
