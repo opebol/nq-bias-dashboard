@@ -706,7 +706,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 {fmt(stats.totalR, 1)} R
               </span>
             </div>
-            <EquityChart points="{stats.eqPoints}"/>
+            <EquityChart points={stats.eqPoints} />
           </section>
 
           <div className="grid gap-4 lg:grid-cols-3">
