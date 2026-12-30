@@ -67,12 +67,17 @@ export type MistakeAnalysis = {
 const REDIS_KEY = "mnq:journal:state:v1";
 
 class RedisConfigError extends Error {
-  constructor() {
+  constructor(message?: string) {
     super(
-      "Brak konfiguracji Upstash Redis (ustaw UPSTASH_REDIS_REST_URL oraz UPSTASH_REDIS_REST_TOKEN w Vercel Environment Variables i zrób Redeploy)."
+      message ||
+        "Brak konfiguracji Upstash Redis (ustaw UPSTASH_REDIS_REST_URL oraz UPSTASH_REDIS_REST_TOKEN w Vercel Environment Variables i zrób Redeploy)."
     );
     this.name = "RedisConfigError";
   }
+}
+
+function cleanEnvValue(v?: string): string {
+  return (v || "").trim().replace(/^["']|["']$/g, "");
 }
 
 function getSeedSetups(): string[] {
@@ -104,15 +109,23 @@ function getSeedTrades(): TradeEntry[] {
 }
 
 function getRedis(): Redis | null {
-  const url =
+  const url = cleanEnvValue(
     process.env.UPSTASH_REDIS_REST_URL ||
-    process.env.KV_REST_API_URL ||
-    process.env.UPSTASH_REDIS_KV_REST_API_URL;
-  const token =
+      process.env.KV_REST_API_URL ||
+      process.env.UPSTASH_REDIS_KV_REST_API_URL
+  );
+  const token = cleanEnvValue(
     process.env.UPSTASH_REDIS_REST_TOKEN ||
-    process.env.KV_REST_API_TOKEN ||
-    process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
-  if (!url || !token) return null;
+      process.env.KV_REST_API_TOKEN ||
+      process.env.UPSTASH_REDIS_KV_REST_API_TOKEN
+  );
+
+  if (!url && !token) return null;
+  if (!url.startsWith("https://") || !token) {
+    throw new RedisConfigError(
+      `Niepoprawny format Upstash Redis URL/TOKEN (URL musi zaczynać się od https://, obecne: "${url.slice(0, 24)}").`
+    );
+  }
   return new Redis({ url, token });
 }
 
@@ -193,6 +206,9 @@ export async function GET() {
     const state = await readState();
     return NextResponse.json(state);
   } catch (e: unknown) {
+    if (e instanceof RedisConfigError) {
+      return NextResponse.json({ error: e.message }, { status: 503 });
+    }
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Błąd odczytu journala." },
       { status: 500 }
@@ -217,7 +233,7 @@ export async function POST(req: Request) {
     }
 
     if (body?.action === "analyze_mistakes") {
-      const apiKey = process.env.GEMINI_API_KEY?.trim();
+      const apiKey = cleanEnvValue(process.env.GEMINI_API_KEY);
       if (!apiKey) {
         return NextResponse.json(
           { error: "Brak GEMINI_API_KEY w zmiennych środowiskowych." },
@@ -262,17 +278,12 @@ export async function POST(req: Request) {
         `{"summary":"...","topMistakes":["..."],"setupActions":["..."],"nextSessionRules":["..."]}`,
       ].join("\n");
 
-      const cleanModel = (process.env.GEMINI_MODEL || "gemini-2.5-flash")
-        .trim()
+      const rawModel = cleanEnvValue(process.env.GEMINI_MODEL || "gemini-2.5-flash")
         .replace(/^models\//i, "");
+      const cleanModel = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : "gemini-2.5-flash";
+      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){cleanModel}:generateContent`;
 
-      const url = new URL(
-        `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
-          cleanModel
-        )}:generateContent`
-      );
-
-      const geminiRes = await fetch(url.toString(), {
+      const geminiRes = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
