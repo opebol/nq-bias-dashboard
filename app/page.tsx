@@ -187,7 +187,10 @@ export default function HomePage() {
       grouped.set(key, arr);
     }
 
-    const out = new Map<string, { rr: number; wr: number | null; count: number; wins: number; losses: number }>();
+    const out = new Map<
+      string,
+      { rr: number; wr: number | null; count: number; wins: number; losses: number }
+    >();
     for (const [key, list] of grouped.entries()) {
       let runningR = 0;
       let wins = 0;
@@ -213,7 +216,15 @@ export default function HomePage() {
 
   const calendarWeeks = useMemo(() => {
     const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
-    type Cell = { key: string | null; day: number | null; rr: number; wr: number | null; count: number; wins: number; losses: number };
+    type Cell = {
+      key: string | null;
+      day: number | null;
+      rr: number;
+      wr: number | null;
+      count: number;
+      wins: number;
+      losses: number;
+    };
     const weeks: { days: Cell[]; weekRr: number; weekWins: number; weekLosses: number }[] = [];
 
     let currentWeek: Cell[] = [];
@@ -226,13 +237,17 @@ export default function HomePage() {
 
       if (!firstWeekdayAdded) {
         for (let i = 0; i < dow - 1; i++) {
-          currentWeek.push({ key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0 });
+          currentWeek.push({
+            key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0,
+          });
         }
         firstWeekdayAdded = true;
       }
 
       const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
-      const m = dayMetricsMap.get(key) || { rr: 0, wr: null, count: 0, wins: 0, losses: 0 };
+      const m = dayMetricsMap.get(key) || {
+        rr: 0, wr: null, count: 0, wins: 0, losses: 0,
+      };
       currentWeek.push({ key, day: d, ...m });
 
       if (currentWeek.length === 5) {
@@ -246,7 +261,9 @@ export default function HomePage() {
 
     if (currentWeek.length > 0) {
       while (currentWeek.length < 5) {
-        currentWeek.push({ key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0 });
+        currentWeek.push({
+          key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0,
+        });
       }
       const weekRr = currentWeek.reduce((s, c) => s + (c.count > 0 ? c.rr : 0), 0);
       const weekWins = currentWeek.reduce((s, c) => s + c.wins, 0);
@@ -292,31 +309,31 @@ export default function HomePage() {
         };
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6 sm:py-8">
-      <header className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/80 bg-[#0d1320]/85 p-4 backdrop-blur sm:flex-row sm:items-center sm:px-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 ring-1 ring-emerald-500/30">
+    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-3 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
+      <header className="mb-4 flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-3.5 backdrop-blur sm:mb-6 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 ring-1 ring-emerald-500/30 sm:h-10 sm:w-10">
             <span className="text-sm font-black tracking-tighter text-emerald-400">
-              NQ
+              MNQ
             </span>
           </div>
-          <div>
-            <h1 className="text-base font-bold tracking-tight text-white sm:text-lg">
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-bold tracking-tight text-white sm:text-lg">
               NQ Dashboard
             </h1>
-            <p className="text-[11px] text-slate-400">
-              MNQ Session Checker • Trading Journal • Payouts • AI Coach
+            <p className="truncate text-[11px] text-slate-400">
+              MNQ Session • Journal • Payouts • AI Coach
             </p>
           </div>
         </div>
 
-        <nav className="no-scrollbar -mx-1 flex min-w-0 items-center gap-1.5 overflow-x-auto rounded-2xl border border-emerald-500/15 bg-[#071312]/90 p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <nav className="no-scrollbar flex w-full min-w-0 items-center gap-1 overflow-x-auto rounded-2xl border border-emerald-500/15 bg-[#071312]/95 p-1 sm:w-auto">
           {NAV_TABS.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+              className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-[11px] font-semibold transition sm:px-3.5 sm:py-2 sm:text-xs ${
                 tab === t.id
                   ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40"
                   : "text-slate-300/80 hover:bg-white/5 hover:text-white"
@@ -329,36 +346,36 @@ export default function HomePage() {
       </header>
 
       {tab === "session" && (
-        <div className="mx-auto max-w-4xl space-y-4">
+        <div className="mx-auto w-full min-w-0 max-w-4xl space-y-3.5 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center rounded-xl border border-slate-800 bg-[#0d1320]">
               <button
                 type="button"
                 onClick={() => stepDay(-1)}
                 disabled={loading || selectedDate <= MIN_DATE_KEY}
-                className="px-3 py-2 text-sm text-slate-100 hover:bg-slate-800 disabled:opacity-40"
+                className="px-2.5 py-2 text-sm text-slate-100 hover:bg-slate-800 disabled:opacity-40 sm:px-3"
               >
                 ←
               </button>
-              <span className="border-x border-slate-800 px-3 py-2 text-xs font-semibold text-slate-200">
+              <span className="border-x border-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-200 sm:px-3">
                 {selectedDate}
               </span>
               <button
                 type="button"
                 onClick={() => stepDay(1)}
                 disabled={loading || selectedDate >= todayKey}
-                className="px-3 py-2 text-sm text-slate-100 hover:bg-slate-800 disabled:opacity-40"
+                className="px-2.5 py-2 text-sm text-slate-100 hover:bg-slate-800 disabled:opacity-40 sm:px-3"
               >
                 →
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => loadSession(selectedDate, true)}
                 disabled={loading}
-                className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-40"
+                className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-40 sm:px-3"
               >
                 Odśwież
               </button>
@@ -367,7 +384,7 @@ export default function HomePage() {
                   type="button"
                   onClick={goToToday}
                   disabled={loading}
-                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 sm:px-3"
                 >
                   Dzisiaj
                 </button>
@@ -375,17 +392,17 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => setCalendarOpen((v) => !v)}
-                className="rounded-xl border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs font-medium text-slate-100 hover:border-slate-500"
+                className="rounded-xl border border-slate-700 bg-[#0d1320] px-2.5 py-2 text-xs font-medium text-slate-100 hover:border-slate-500 sm:px-3"
               >
-                {calendarOpen ? "Ukryj kalendarz" : "Kalendarz"}
+                {calendarOpen ? "Ukryj" : "Kalendarz"}
               </button>
             </div>
           </div>
 
           {calendarOpen && (
-            <section className="rounded-2xl border border-slate-800 bg-[#0d1320]/90 p-3 sm:p-4">
+            <section className="w-full min-w-0 rounded-2xl border border-slate-800 bg-[#0d1320]/95 p-2.5 sm:p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -396,17 +413,23 @@ export default function HomePage() {
                         setViewMonth((m) => m - 1);
                       }
                     }}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-sm text-white hover:bg-slate-700"
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-sm text-white hover:bg-slate-700"
                   >
                     ←
                   </button>
-                  <div>
-                    <div className="text-sm font-semibold text-white">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white sm:text-sm">
                       {MONTH_NAMES[viewMonth]} {viewYear}
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="truncate text-[10px] text-slate-400 sm:text-[11px]">
                       Miesiąc:{" "}
-                      <span className={monthSummary.rr >= 0 ? "font-bold text-emerald-400" : "font-bold text-rose-400"}>
+                      <span
+                        className={
+                          monthSummary.rr >= 0
+                            ? "font-bold text-emerald-400"
+                            : "font-bold text-rose-400"
+                        }
+                      >
                         {monthSummary.rr >= 0 ? "+" : ""}
                         {monthSummary.rr.toFixed(1)}R
                       </span>
@@ -423,18 +446,20 @@ export default function HomePage() {
                         setViewMonth((m) => m + 1);
                       }
                     }}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-sm text-white hover:bg-slate-700"
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-sm text-white hover:bg-slate-700"
                   >
                     →
                   </button>
                 </div>
 
-                <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-xs">
+                <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setCalendarTrueMode(false)}
-                    className={`rounded-lg px-2.5 py-1 font-semibold ${
-                      !calendarTrueMode ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400"
+                    className={`rounded-lg px-2 py-1 font-semibold ${
+                      !calendarTrueMode
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "text-slate-400"
                     }`}
                   >
                     Zwykły
@@ -442,8 +467,10 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => setCalendarTrueMode(true)}
-                    className={`rounded-lg px-2.5 py-1 font-semibold ${
-                      calendarTrueMode ? "bg-amber-500/20 text-amber-300" : "text-slate-400"
+                    className={`rounded-lg px-2 py-1 font-semibold ${
+                      calendarTrueMode
+                        ? "bg-amber-500/20 text-amber-300"
+                        : "text-slate-400"
                     }`}
                   >
                     True (+5R)
@@ -451,21 +478,26 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-6 gap-1.5 text-center text-[11px] font-semibold uppercase text-slate-400">
+              <div className="grid grid-cols-6 gap-1 text-center text-[10px] font-semibold uppercase text-slate-400 sm:gap-1.5 sm:text-[11px]">
                 {WEEKDAYS.map((w) => (
                   <div key={w} className="py-1">
                     {w}
                   </div>
                 ))}
-                <div className="py-1 text-emerald-300/90">Tydzień</div>
+                <div className="py-1 text-emerald-300/90">Tydz.</div>
               </div>
 
-              <div className="mt-1 space-y-1.5">
+              <div className="mt-1 space-y-1 sm:space-y-1.5">
                 {calendarWeeks.map((wk, wIdx) => (
-                  <div key={wIdx} className="grid grid-cols-6 gap-1.5">
+                  <div key={wIdx} className="grid grid-cols-6 gap-1 sm:gap-1.5">
                     {wk.days.map((cell, idx) => {
                       if (!cell.key || !cell.day) {
-                        return <div key={"empty-" + idx} className="h-14 rounded-lg border border-transparent" />;
+                        return (
+                          <div
+                            key={"empty-" + idx}
+                            className="h-12 rounded-lg border border-transparent sm:h-14"
+                          />
+                        );
                       }
                       const isOut = cell.key > todayKey || cell.key < MIN_DATE_KEY;
                       const isSel = cell.key === selectedDate;
@@ -488,20 +520,24 @@ export default function HomePage() {
                             loadSession(cell.key!);
                           }}
                           className={
-                            "flex h-14 flex-col items-center justify-center rounded-lg border px-1 text-center transition hover:border-slate-400 " +
+                            "flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center transition hover:border-slate-400 sm:h-14 sm:px-1 " +
                             bgClass +
                             (isSel ? " ring-2 ring-emerald-400" : "") +
                             (isOut ? " cursor-not-allowed opacity-30" : "")
                           }
                         >
-                          <span className="text-xs font-bold">{cell.day}</span>
+                          <span className="text-[11px] font-bold sm:text-xs">{cell.day}</span>
                           {cell.count > 0 ? (
                             <>
-                              <span className={`text-[10px] font-semibold ${cell.rr >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                              <span
+                                className={`text-[9px] font-semibold leading-tight sm:text-[10px] ${
+                                  cell.rr >= 0 ? "text-emerald-300" : "text-rose-300"
+                                }`}
+                              >
                                 {cell.rr >= 0 ? "+" : ""}
                                 {cell.rr.toFixed(1)}R
                               </span>
-                              <span className="text-[9px] text-slate-300">
+                              <span className="hidden text-[9px] text-slate-300 sm:block">
                                 {cell.wr !== null ? `${cell.wr.toFixed(0)}% WR` : "BE"}
                               </span>
                             </>
@@ -513,7 +549,7 @@ export default function HomePage() {
                     })}
 
                     <div
-                      className={`flex h-14 flex-col items-center justify-center rounded-lg border px-1 text-center ${
+                      className={`flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center sm:h-14 sm:px-1 ${
                         wk.weekRr > 0
                           ? "border-emerald-500/30 bg-emerald-950/50 text-emerald-300"
                           : wk.weekRr < 0
@@ -521,12 +557,14 @@ export default function HomePage() {
                           : "border-slate-800 bg-[#071312] text-slate-400"
                       }`}
                     >
-                      <span className="text-[9px] uppercase text-slate-400">W{wIdx + 1}</span>
-                      <span className="text-xs font-bold">
+                      <span className="text-[8px] uppercase text-slate-400 sm:text-[9px]">
+                        W{wIdx + 1}
+                      </span>
+                      <span className="text-[10px] font-bold leading-tight sm:text-xs">
                         {wk.weekRr >= 0 ? "+" : ""}
                         {wk.weekRr.toFixed(1)}R
                       </span>
-                      <span className="text-[9px] text-slate-400">
+                      <span className="hidden text-[9px] text-slate-400 sm:block">
                         {wk.weekWins + wk.weekLosses > 0
                           ? `${((wk.weekWins / (wk.weekWins + wk.weekLosses)) * 100).toFixed(0)}%`
                           : "—"}
@@ -539,7 +577,7 @@ export default function HomePage() {
           )}
 
           {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-300">
+            <div className="break-words rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-300">
               {error}
             </div>
           )}
@@ -551,13 +589,13 @@ export default function HomePage() {
           )}
 
           {data && (
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-3.5 sm:space-y-4">
               {highImpactNews.length > 0 && (
                 <div className="rounded-2xl border border-rose-500/50 bg-rose-500/15 p-4">
                   <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
                     ⚠️ High Impact News
                   </div>
-                  <ul className="mt-1.5 space-y-1 text-sm font-medium text-rose-100">
+                  <ul className="mt-1.5 space-y-1 break-words text-sm font-medium text-rose-100">
                     {highImpactNews.map((item, i) => (
                       <li key={i}>• {item}</li>
                     ))}
@@ -565,14 +603,14 @@ export default function HomePage() {
                 </div>
               )}
 
-              <section className={"rounded-2xl border p-5 sm:p-6 " + verdictStyle.card}>
+              <section className={"rounded-2xl border p-4 sm:p-6 " + verdictStyle.card}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 sm:text-xs">
                     Czy dzisiaj tradować? ({data.dateKey})
                   </span>
                   <span
                     className={
-                      "rounded-full border px-3 py-1 text-xs font-bold tracking-wide " +
+                      "rounded-full border px-3 py-1 text-[11px] font-bold tracking-wide sm:text-xs " +
                       verdictStyle.badge
                     }
                   >
@@ -580,22 +618,22 @@ export default function HomePage() {
                   </span>
                 </div>
 
-                <h2 className="mt-3 text-xl font-bold text-white sm:text-2xl">
+                <h2 className="mt-3 break-words text-lg font-bold text-white sm:text-2xl">
                   {data.tradeVerdictTitle}
                 </h2>
-                <p className="mt-2 text-sm leading-relaxed text-slate-200">
+                <p className="mt-2 break-words text-sm leading-relaxed text-slate-200">
                   {data.tradeReason}
                 </p>
               </section>
 
-              <section className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-slate-800 bg-[#0d1320]/90 p-4">
-                  <div className="text-xs uppercase tracking-wider text-slate-400">
+              <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
+                <div className="min-w-0 rounded-xl border border-slate-800 bg-[#0d1320]/90 p-3.5 sm:p-4">
+                  <div className="text-[11px] uppercase tracking-wider text-slate-400">
                     Bank Holiday
                   </div>
                   <div
                     className={
-                      "mt-1.5 text-base font-bold " +
+                      "mt-1 break-words text-sm font-bold sm:text-base " +
                       (data.isBankHoliday ? "text-amber-300" : "text-emerald-400")
                     }
                   >
@@ -603,42 +641,42 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-800 bg-[#0d1320]/90 p-4">
-                  <div className="text-xs uppercase tracking-wider text-slate-400">
+                <div className="min-w-0 rounded-xl border border-slate-800 bg-[#0d1320]/90 p-3.5 sm:p-4">
+                  <div className="text-[11px] uppercase tracking-wider text-slate-400">
                     Zamknięcie sesji
                   </div>
-                  <div className="mt-1.5 text-base font-bold text-white">
+                  <div className="mt-1 break-words text-sm font-bold text-white sm:text-base">
                     {data.sessionClosePL}
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-800 bg-[#0d1320]/90 p-4">
-                  <div className="text-xs uppercase tracking-wider text-slate-400">
+                <div className="min-w-0 rounded-xl border border-slate-800 bg-[#0d1320]/90 p-3.5 sm:p-4">
+                  <div className="text-[11px] uppercase tracking-wider text-slate-400">
                     Okno do uniknięcia
                   </div>
-                  <div className="mt-1.5 text-base font-bold text-amber-200">
+                  <div className="mt-1 break-words text-sm font-bold text-amber-200 sm:text-base">
                     {data.avoidWindowPL}
                   </div>
                 </div>
               </section>
 
-              <section className="rounded-2xl border border-slate-800 bg-[#0d1320]/90 p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <section className="min-w-0 rounded-2xl border border-slate-800 bg-[#0d1320]/90 p-4 sm:p-5">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                     Potwierdzone newsy i źródła
                   </h3>
-                  <span className="text-[11px] text-slate-500">
+                  <span className="break-words text-[11px] text-slate-500">
                     {data.searchSource ? `${data.searchSource} • ` : ""}
                     Zaktualizowano: {new Date(data.updatedAt).toLocaleTimeString("pl-PL")}
                   </span>
                 </div>
 
                 {data.majorNews.length > 0 ? (
-                  <ul className="mt-3 space-y-2 text-sm text-amber-100">
+                  <ul className="mt-3 space-y-2 text-xs text-amber-100 sm:text-sm">
                     {data.majorNews.map((item, idx) => (
                       <li
                         key={idx}
-                        className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2"
+                        className="break-words rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2"
                       >
                         {item}
                       </li>
@@ -646,7 +684,7 @@ export default function HomePage() {
                   </ul>
                 ) : (
                   <p className="mt-3 text-sm text-slate-400">
-                    Brak potwierdzonych wydarzeń makro w wynikach wyszukiwania dla tej daty.
+                    Brak wydarzeń High Impact USD w tym dniu.
                   </p>
                 )}
               </section>
@@ -655,7 +693,11 @@ export default function HomePage() {
         </div>
       )}
 
-      {tab !== "session" && <JournalSection activeTab={tab} />}
+      {tab !== "session" && (
+        <div className="min-w-0 overflow-x-clip">
+          <JournalSection activeTab={tab} />
+        </div>
+      )}
     </main>
   );
 }
