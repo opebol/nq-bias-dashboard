@@ -27,13 +27,6 @@ const DEFAULT_MODELS = [
   "gemini-3.8-flash",
 ];
 
-const KNOWN_MACRO_EVENTS: Record<string, string[]> = {
-  "2026-12-09": [
-    "20:00 PL (14:00 ET) — FOMC / Decyzja Fed ws. stóp procentowych",
-  ],
-  "2026-12-10": ["14:30 PL (08:30 ET) — Initial Jobless Claims"],
-};
-
 const WARSAW_TZ = "Europe/Warsaw";
 
 type SearchSnippet = {
@@ -68,7 +61,7 @@ async function generateWithTimeout(
   modelName: string,
   prompt: string,
   schema: any,
-  timeoutMs = 7000
+  timeoutMs = 7500
 ): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -104,7 +97,7 @@ async function generateWithFallback(
   schema: any
 ): Promise<{ text: string; modelUsed: string } | null> {
   for (const [index, modelName] of DEFAULT_MODELS.entries()) {
-    const timeoutMs = index < 2 ? 7000 : 8000;
+    const timeoutMs = index < 2 ? 7500 : 8500;
     try {
       const text = await generateWithTimeout(
         ai,
@@ -115,7 +108,7 @@ async function generateWithFallback(
       );
       return { text, modelUsed: modelName };
     } catch {
-      // Natychmiast przejdź do kolejnego modelu (503, 429, 404 lub timeout)
+      // Kolejny model
     }
   }
   return null;
@@ -140,7 +133,7 @@ async function searchLangSearchQuery(
         count: 5,
       }),
       cache: "no-store",
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(3500),
     });
 
     if (!res.ok) return [];
@@ -151,7 +144,7 @@ async function searchLangSearchQuery(
       query,
       title: String(item?.name || ""),
       url: String(item?.url || ""),
-      snippet: String(item?.snippet || item?.summary || "").slice(0, 260),
+      snippet: String(item?.snippet || item?.summary || "").slice(0, 280),
       datePublished: item?.datePublished ? String(item.datePublished) : undefined,
     }));
   } catch {
@@ -172,13 +165,27 @@ async function getLangSearchContext(
     ? "noLimit"
     : "oneWeek";
 
-  const query = `CME Nasdaq MNQ trading hours US bank holiday early close CPI PPI FOMC NFP ${targetKey}`;
-  const results = await searchLangSearchQuery(apiKey, query, freshness);
+  const [hoursRes, macroRes] = await Promise.all([
+    searchLangSearchQuery(
+      apiKey,
+      `CME equity futures trading hours early close bank holiday ${targetKey}`,
+      freshness
+    ),
+    searchLangSearchQuery(
+      apiKey,
+      `US economic calendar CPI PPI FOMC NFP Fed ${targetKey}`,
+      freshness
+    ),
+  ]);
 
-  return {
-    results,
-    used: results.length > 0,
-  };
+  const dedup = new Map<string, SearchSnippet>();
+  for (const r of [...hoursRes, ...macroRes]) {
+    const key = r.url || `${r.title}:${r.snippet.slice(0, 40)}`;
+    if (!dedup.has(key)) dedup.set(key, r);
+  }
+
+  const results = Array.from(dedup.values()).slice(0, 8);
+  return { results, used: results.length > 0 };
 }
 
 async function getHeadlines() {
@@ -206,7 +213,6 @@ async function getHeadlines() {
 
 function buildFallbackPayload(
   targetKey: string,
-  knownEvents: string[],
   langSearch: { results: SearchSnippet[]; used: boolean },
   headlines: string[]
 ) {
@@ -215,57 +221,41 @@ function buildFallbackPayload(
     ...headlines,
   ].join(" ");
 
-  const isHoliday = /\b(bank holiday|market closed|christmas|new year's day|thanksgiving|independence day|memorial day|labor day)\b/i.test(
-    rawText
-  );
-  const isEarlyClose = /\b(early close|half day|shortened session|1:00 p\.m\.|1:15 p\.m\.)\b/i.test(
-    rawText
-  );
-  const hasHighImpact =
-    knownEvents.length > 0 ||
-    /\b(CPI|PPI|FOMC|NFP|PAYROLLS|POWELL|JOBLESS CLAIMS)\b/i.test(rawText);
-
-  const shouldTrade: "YES" | "CAUTION" | "NO" = isHoliday
-    ? "NO"
-    : isEarlyClose || hasHighImpact
-    ? "CAUTION"
-    : "YES";
+  const hasHolidayMention = /\b(bank holiday|market closed|holiday)\b/i.test(rawText);
+  const hasEarlyCloseMention = /\b(early close|half day|shortened session)\b/i.test(rawText);
+  const hasMacroMention = /\b(CPI|PPI|FOMC|NFP|PAYROLLS|POWELL)\b/i.test(rawText);
 
   return {
     dateKey: targetKey,
     updatedAt: new Date().toISOString(),
     modelUsed: "fallback-no-ai",
-    searchSource: langSearch.used
-      ? headlines.length
-        ? "LangSearch + RSS (bez AI)"
-        : "LangSearch (bez AI)"
-      : "RSS / Fallback (bez AI)",
-    shouldTrade,
-    tradeVerdictTitle: isHoliday
-      ? "Możliwe święto — sprawdź sesję"
-      : isEarlyClose
-      ? "Ostrożnie — możliwe wczesne zamknięcie"
-      : hasHighImpact
-      ? "Ostrożnie — wydarzenia makro"
-      : "Tryb awaryjny — AI przeciążone (503)",
-    tradeReason:
-      "Serwery Gemini zwróciły chwilowe przeciążenie (503), więc wynik jest tymczasowo z samych danych kalendarzowych / LangSearch. Odśwież za chwilę, żeby dociągnąć pełną analizę.",
-    isBankHoliday: isHoliday || isEarlyClose,
-    sessionClosePL: isEarlyClose
-      ? "Sprawdź wcześniejsze zamknięcie CME"
-      : "23:00 PL (Standardowo)",
-    avoidWindowPL: isHoliday
-      ? "Cały dzień"
-      : hasHighImpact
-      ? "Okolice publikacji makro"
-      : "Brak — standardowe godziny",
-    majorNews: knownEvents,
+    searchSource: langSearch.used ? "LangSearch (bez AI)" : "Brak potwierdzonych wyników",
+    verified: langSearch.used,
+    shouldTrade: (hasHolidayMention ? "NO" : hasEarlyCloseMention || hasMacroMention ? "CAUTION" : "YES") as
+      | "YES"
+      | "CAUTION"
+      | "NO",
+    tradeVerdictTitle: langSearch.used
+      ? "Wstępny wynik z wyszukiwania"
+      : "Brak potwierdzenia w źródłach",
+    tradeReason: langSearch.used
+      ? "Gemini nie odpowiedziało na czas — wynik opiera się wyłącznie na surowych snippetach z LangSearch. Zweryfikuj godziny CME przed wejściem."
+      : "Brak potwierdzonych wyników z LangSearch i odpowiedzi AI. Nie zakładam święta ani early close z pamięci.",
+    isBankHoliday: hasHolidayMention,
+    sessionClosePL: hasEarlyCloseMention
+      ? "Wzmianka o early close w wynikach — sprawdź CME"
+      : "Brak potwierdzenia zmiany (standardowo 23:00 PL)",
+    avoidWindowPL: hasMacroMention
+      ? "Sprawdź godziny publikacji makro w źródłach"
+      : "Brak potwierdzonego okna",
+    majorNews: langSearch.results.slice(0, 4).map((r) => `${r.title} (${r.datePublished || targetKey})`),
   };
 }
 
 export async function GET(req: NextRequest) {
   try {
     const mode = req.nextUrl.searchParams.get("mode");
+    const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
     const isCron = req.nextUrl.searchParams.get("cron") === "1";
 
     if (isCron) {
@@ -280,13 +270,9 @@ export async function GET(req: NextRequest) {
 
     if (mode === "clear") {
       if (!redis) {
-        return NextResponse.json(
-          { error: "Brak połączenia z Redis." },
-          { status: 500 }
-        );
+        return NextResponse.json({ error: "Brak połączenia z Redis." }, { status: 500 });
       }
-      const dates = ((await redis.smembers("mnq_session_dates")) ||
-        []) as string[];
+      const dates = ((await redis.smembers("mnq_session_dates")) || []) as string[];
       for (const d of dates) {
         await redis.del("mnq_session:" + d);
       }
@@ -307,56 +293,38 @@ export async function GET(req: NextRequest) {
     const isHistorical = targetKey < todayKey;
     const cacheKey = "mnq_session:" + targetKey;
 
-    if (redis) {
+    if (redis && !forceRefresh) {
       const cached: any = await redis.get(cacheKey);
-      if (cached) {
-        const known = KNOWN_MACRO_EVENTS[targetKey] || [];
-        const mergedNews = Array.from(
-          new Set([...known, ...(cached.majorNews || [])])
-        );
-        return NextResponse.json({
-          ...cached,
-          majorNews: mergedNews,
-          cached: true,
-        });
+      if (cached && cached.verified !== false && cached.modelUsed !== "fallback-no-ai") {
+        return NextResponse.json({ ...cached, cached: true });
       }
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return NextResponse.json(
-        { error: "Brak GEMINI_API_KEY na serwerze." },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: "Brak GEMINI_API_KEY na serwerze." }, { status: 500 });
     }
 
     const langSearch = await getLangSearchContext(targetKey, isHistorical);
-    const headlines =
-      !isHistorical && langSearch.results.length < 3
-        ? await getHeadlines()
-        : [];
+    const headlines = !isHistorical ? await getHeadlines() : [];
 
-    const knownEvents = KNOWN_MACRO_EVENTS[targetKey] || [];
     const ai = new GoogleGenAI({ apiKey });
 
     const searchText = langSearch.results.length
       ? langSearch.results
           .map(
             (r, idx) =>
-              `[${idx + 1}] ${r.title}${
-                r.datePublished ? ` (${r.datePublished})` : ""
-              }\nURL: ${r.url}\nOpis: ${r.snippet}`
+              `[${idx + 1}] ${r.title}${r.datePublished ? ` (${r.datePublished})` : ""}\nURL: ${r.url}\nOpis: ${r.snippet}`
           )
           .join("\n\n")
-      : "- Brak wyników z LangSearch";
+      : "- Brak wyników z LangSearch dla tej daty";
 
     const prompt = [
       "Jesteś asystentem tradera kontraktów futures MNQ (Micro E-mini Nasdaq 100).",
-      `Sprawdź warunki sesji i ryzyka kalendarzowe na dzień: ${targetKey}.`,
-      "Bazuj na wynikach LangSearch, znanych wydarzeniach oraz nagłówkach RSS. Nie zmyślaj godzin ani świąt.",
-      "",
-      "Znane wydarzenia makro na ten dzień (MUSISZ je uwzględnić w majorNews):",
-      knownEvents.length ? JSON.stringify(knownEvents) : "[]",
+      `Zweryfikuj warunki sesji na dzień: ${targetKey} (${isHistorical ? "DANE HISTORYCZNE" : "DANE BIEŻĄCE / PRZYSZŁE"}).`,
+      "KRYTYCZNA ZASADA: NIE używaj żadnych własnych list świąt, early close ani kalendarzy makro z pamięci.",
+      "Każde twierdzenie o święcie, skróconym zamknięciu (early close) lub publikacji makro (FOMC/CPI/PPI/NFP) musi wynikać z poniższych wyników wyszukiwania/RSS.",
+      "Jeśli w wynikach brak potwierdzenia — napisz wprost, że brak potwierdzenia w źródłach, i nie zmyślaj godzin.",
       "",
       "Wyniki wyszukiwania LangSearch:",
       searchText,
@@ -364,32 +332,26 @@ export async function GET(req: NextRequest) {
       "Nagłówki RSS (pomocniczo):",
       headlines.length ? headlines.map((h) => "- " + h).join("\n") : "- Brak RSS",
       "",
-      "Zasady odpowiedzi (WYŁĄCZNIE po polsku, krótko i konkretnie):",
+      "Zwróć JSON (WYŁĄCZNIE po polsku):",
       '1. shouldTrade: "YES" | "CAUTION" | "NO".',
-      '2. tradeVerdictTitle: krótki nagłówek 2-5 słów.',
-      "3. tradeReason: 1-2 konkretne zdania, DLACZEGO i jak się zachować.",
-      "4. isBankHoliday: true jeśli w USA jest święto bankowe / skrócona sesja.",
-      '5. sessionClosePL: godzina zamknięcia sesji MNQ w czasie PL (np. "23:00 PL (Standardowo)" lub "19:15 PL (Wczesne zamknięcie)").',
-      '6. avoidWindowPL: kiedy odpuścić trading (np. "14:15–14:45 PL (CPI)", "Po 18:00 PL", "Brak — standardowe godziny").',
-      '7. majorNews: tablica stringów z kluczowymi publikacjami makro i godziną (np. "14:30 PL (08:30 ET) — CPI r/r").',
+      '2. tradeVerdictTitle: krótki nagłówek 2-6 słów.',
+      "3. tradeReason: 1-2 zdania oparte wyłącznie na źródłach.",
+      "4. isBankHoliday: true TYLKO jeśli źródła potwierdzają święto / skróconą sesję.",
+      "5. sessionClosePL: potwierdzona godzina lub informacja o braku potwierdzenia.",
+      "6. avoidWindowPL: potwierdzone okno lub brak potwierdzenia.",
+      "7. majorNews: tablica wyłącznie potwierdzonych w wynikach wydarzeń/nagłówków (pusta tablica jeśli brak).",
     ].join("\n");
 
     const schema = {
       type: Type.OBJECT,
       properties: {
-        shouldTrade: {
-          type: Type.STRING,
-          enum: ["YES", "CAUTION", "NO"],
-        },
+        shouldTrade: { type: Type.STRING, enum: ["YES", "CAUTION", "NO"] },
         tradeVerdictTitle: { type: Type.STRING },
         tradeReason: { type: Type.STRING },
         isBankHoliday: { type: Type.BOOLEAN },
         sessionClosePL: { type: Type.STRING },
         avoidWindowPL: { type: Type.STRING },
-        majorNews: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
+        majorNews: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
       required: [
         "shouldTrade",
@@ -405,19 +367,12 @@ export async function GET(req: NextRequest) {
     const aiResult = await generateWithFallback(ai, prompt, schema);
 
     if (!aiResult) {
-      const fallback = buildFallbackPayload(
-        targetKey,
-        knownEvents,
-        langSearch,
-        headlines
-      );
+      const fallback = buildFallbackPayload(targetKey, langSearch, headlines);
       return NextResponse.json({ ...fallback, cached: false });
     }
 
     const parsed = JSON.parse(aiResult.text);
-    const mergedNews = Array.from(
-      new Set([...knownEvents, ...(parsed.majorNews || [])])
-    );
+    const verified = langSearch.used || headlines.length > 0;
 
     const payload = {
       dateKey: targetKey,
@@ -427,22 +382,21 @@ export async function GET(req: NextRequest) {
         ? headlines.length
           ? "LangSearch + RSS"
           : "LangSearch"
-        : "RSS",
+        : headlines.length
+        ? "RSS (bez LangSearch)"
+        : "Brak wyników wyszukiwania",
+      verified,
       shouldTrade: parsed.shouldTrade,
       tradeVerdictTitle: parsed.tradeVerdictTitle,
       tradeReason: parsed.tradeReason,
       isBankHoliday: Boolean(parsed.isBankHoliday),
-      sessionClosePL: parsed.sessionClosePL || "23:00 PL (Standardowo)",
-      avoidWindowPL: parsed.avoidWindowPL || "Brak — standardowe godziny",
-      majorNews: mergedNews,
+      sessionClosePL: parsed.sessionClosePL || "Brak potwierdzenia",
+      avoidWindowPL: parsed.avoidWindowPL || "Brak potwierdzenia",
+      majorNews: Array.isArray(parsed.majorNews) ? parsed.majorNews : [],
     };
 
-    if (redis) {
-      await redis.set(
-        cacheKey,
-        payload,
-        isHistorical ? undefined : { ex: 43200 }
-      );
+    if (redis && verified) {
+      await redis.set(cacheKey, payload, isHistorical ? undefined : { ex: 21600 });
       await redis.sadd("mnq_session_dates", targetKey);
     }
 
