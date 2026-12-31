@@ -1121,7 +1121,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             <EquityChart points={stats.eqPoints} />
           </section>
 
-          {/* Prop Overview (na telefonie pełna szerokość, czyste 3 kolumny) */}
           <section className={CARD}>
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
@@ -1151,13 +1150,11 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             </div>
           </section>
 
-          {/* Setup Performance (karty na telefonie, tabela na desktopie) */}
           <section className={CARD}>
             <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
               Setup Performance
             </h3>
 
-            {/* Mobile */}
             <div className="space-y-2 md:hidden">
               {stats.setupRows.map((row) => {
                 const wr = row.wins + row.losses > 0 ? (row.wins / (row.wins + row.losses)) * 100 : 0;
@@ -1183,7 +1180,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               })}
             </div>
 
-            {/* Desktop */}
             <div className="hidden md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
@@ -1215,13 +1211,11 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             </div>
           </section>
 
-          {/* Monthly Summary (karty na telefonie, tabela na desktopie) */}
           <section className={CARD}>
             <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
               Monthly Summary ({dashYear === "ALL" ? "Wszystkie lata" : dashYear})
             </h3>
 
-            {/* Mobile */}
             <div className="space-y-2 md:hidden">
               {stats.monthRows
                 .filter((m) => m.trades > 0)
@@ -1246,7 +1240,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               )}
             </div>
 
-            {/* Desktop */}
             <div className="hidden md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
@@ -1433,7 +1426,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </div>
               </div>
 
-              {/* Mobile: karty */}
               <div className="space-y-2 md:hidden">
                 {yearTrades.map((t) => {
                   const isEditing = editingId === t.id;
@@ -1489,7 +1481,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 })}
               </div>
 
-              {/* Desktop: tabela */}
               <div className="hidden md:block">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
@@ -1624,7 +1615,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </button>
               </div>
 
-              {/* Karty zamiast szerokiej tabeli */}
               <div className="space-y-2">
                 {(state?.accountTypes || []).map((at) => {
                   const isEditing = editingTypeId === at.id;
@@ -1793,8 +1783,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               </div>
             </div>
 
-            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-7">
-              <label className="block">
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+              <label className="block min-w-0">
                 <span className={LABEL}>Konto</span>
                 <select value={pAccountId} onChange={(e) => onSelectPayoutAccount(e.target.value)} className={INPUT}>
                   {(state?.accounts || []).length === 0 ? (
@@ -1806,34 +1796,38 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   )}
                 </select>
               </label>
-              <label className="block">
+              <label className="block min-w-0">
                 <span className={LABEL}>Date</span>
-                <input type="date" value={pDate} onChange={(e) => setPDate(e.target.value)} className={INPUT} />
+                <input
+                  type="date"
+                  value={pDate}
+                  onChange={(e) => setPDate(e.target.value)}
+                  className={`${INPUT} min-w-0 max-w-full appearance-none`}
+                />
               </label>
-              <label className="block">
+              <label className="block min-w-0">
                 <span className={LABEL}>Gross ($)</span>
                 <input value={pGross} onChange={(e) => setPGross(e.target.value)} placeholder="2500" className={INPUT} />
               </label>
-              <label className="block">
+              <label className="block min-w-0">
                 <span className={LABEL}>Split %</span>
                 <input value={pSplit} onChange={(e) => setPSplit(e.target.value)} className={INPUT} />
               </label>
-              <label className="block">
+              <label className="block min-w-0">
                 <span className={LABEL}>USD/PLN</span>
                 <input value={pRate} onChange={(e) => setPRate(e.target.value)} className={INPUT} />
               </label>
-              <label className="block">
+              <label className="block min-w-0">
                 <span className={LABEL}>Invoice</span>
                 <input value={pInvoice} onChange={(e) => setPInvoice(e.target.value)} placeholder="INV-01" className={INPUT} />
               </label>
-              <div className="col-span-2 flex items-end sm:col-span-1">
+              <div className="col-span-2 flex items-end lg:col-span-2">
                 <button type="button" onClick={addPayout} className="w-full rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400">
                   + Dodaj
                 </button>
               </div>
             </div>
 
-            {/* Mobile: karty wypłat */}
             <div className="space-y-2 md:hidden">
               {payoutRows.map((r) => {
                 const isEditing = editingPayoutId === r.id;
@@ -1845,7 +1839,12 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                           <select value={payoutDraft.accountId} onChange={(e) => setPayoutDraft((d) => ({ ...d, accountId: e.target.value }))} className={INPUT}>
                             {(state?.accounts || []).map((a) => <option key={a.id} value={a.id}>{a.id}</option>)}
                           </select>
-                          <input type="date" value={payoutDraft.date} onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))} className={INPUT} />
+                          <input
+                            type="date"
+                            value={payoutDraft.date}
+                            onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))}
+                            className={`${INPUT} min-w-0 max-w-full appearance-none`}
+                          />
                           <input value={payoutDraft.grossUsd} onChange={(e) => setPayoutDraft((d) => ({ ...d, grossUsd: e.target.value }))} className={INPUT} placeholder="Gross" />
                           <input value={payoutDraft.profitSplitPct} onChange={(e) => setPayoutDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className={INPUT} placeholder="Split %" />
                         </div>
@@ -1888,7 +1887,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               </div>
             </div>
 
-            {/* Desktop: tabela wypłat */}
             <div className="hidden md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
@@ -1917,7 +1915,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                             </select>
                           ) : r.accountId}
                         </td>
-                        <td className="py-2 text-slate-400">{r.date}</td>
+                        <td className="py-2 text-slate-400">
+                          {isEditing ? (
+                            <input
+                              type="date"
+                              value={payoutDraft.date}
+                              onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))}
+                              className={`${INPUT} min-w-0 max-w-full appearance-none`}
+                            />
+                          ) : r.date}
+                        </td>
                         <td className="py-2 text-right text-slate-200">${fmt(r.grossUsd)}</td>
                         <td className="py-2 text-right text-slate-400">{r.profitSplitPct}%</td>
                         <td className="py-2 text-right text-emerald-300">${fmt(r.shareUsd)}</td>
@@ -1926,10 +1933,17 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                         <td className="py-2 text-right font-bold text-cyan-300">{fmt(r.finalPln)} zł</td>
                         <td className="py-2 text-slate-400">{r.invoice || "—"}</td>
                         <td className="py-2 text-right">
-                          <div className="inline-flex gap-2">
-                            <button type="button" onClick={() => startEditPayout(r)} className="text-cyan-300">Edytuj</button>
-                            <button type="button" onClick={() => deletePayout(r.id)} className="text-rose-400">Usuń</button>
-                          </div>
+                          {isEditing ? (
+                            <div className="inline-flex gap-2">
+                              <button type="button" onClick={() => saveEditPayout(r.id)} className="font-semibold text-emerald-400">Zapisz</button>
+                              <button type="button" onClick={() => setEditingPayoutId(null)} className="text-slate-400">Anuluj</button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex gap-2">
+                              <button type="button" onClick={() => startEditPayout(r)} className="text-cyan-300">Edytuj</button>
+                              <button type="button" onClick={() => deletePayout(r.id)} className="text-rose-400">Usuń</button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
