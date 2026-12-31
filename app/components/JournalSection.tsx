@@ -93,6 +93,8 @@ type MistakeAnalysis = {
 
 export type JournalTab = "dashboard" | "2026" | "2027" | "payouts" | "ai";
 
+const DAILY_CAP_R = 5;
+
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
@@ -145,30 +147,30 @@ function compareTradesDesc(a: TradeEntry, b: TradeEntry, indexA: number, indexB:
   return indexB - indexA;
 }
 
-function capDailyTrades(list: TradeEntry[], enabled: boolean): TradeEntry[] {
+/**
+ * True Dashboard (+5R/dzień):
+ * Jeśli w danym dniu skumulowany wynik osiągnie >= +5R,
+ * kolejne trady z tego dnia NIE są wliczane w ogóle.
+ */
+function applyTrueDashboardCap(list: TradeEntry[], enabled: boolean): TradeEntry[] {
   if (!enabled) return list;
-  const byDay = new Map<string, TradeEntry[]>();
-  for (const t of list) {
-    const key = `${t.year}-${t.month}-${t.day || "0"}`;
-    const arr = byDay.get(key) || [];
-    arr.push(t);
-    byDay.set(key, arr);
-  }
+
+  const dayRunningR = new Map<string, number>();
   const result: TradeEntry[] = [];
-  for (const [, dayTrades] of byDay.entries()) {
-    const sum = dayTrades.reduce((s, t) => s + (Number(t.rr) || 0), 0);
-    if (sum <= 5) {
-      result.push(...dayTrades);
-    } else {
-      const factor = 5 / sum;
-      result.push(
-        ...dayTrades.map((t) => ({
-          ...t,
-          rr: Number(((Number(t.rr) || 0) * factor).toFixed(2)),
-        }))
-      );
+
+  for (const t of list) {
+    const key = `${t.year}-${monthIndex(t.month)}-${parseDayNumber(t.day)}`;
+    const currentDayR = dayRunningR.get(key) ?? 0;
+
+    if (currentDayR >= DAILY_CAP_R) {
+      continue;
     }
+
+    const rr = Number(t.rr) || 0;
+    result.push(t);
+    dayRunningR.set(key, currentDayR + rr);
   }
+
   return result;
 }
 
@@ -495,12 +497,12 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       dashYear === "ALL"
         ? trades
         : trades.filter((t) => Number(t.year) === dashYear);
-    return capDailyTrades(base, trueMode);
+    return applyTrueDashboardCap(base, trueMode);
   }, [trades, dashYear, trueMode]);
 
   const weekR = useMemo(() => {
     const { start, end } = getCurrentWeekRange();
-    const cappedAll = capDailyTrades(trades, trueMode);
+    const cappedAll = applyTrueDashboardCap(trades, trueMode);
     return cappedAll.reduce((sum, t) => {
       const mIdx = monthIndex(t.month);
       const dayNum = parseDayNumber(t.day);
@@ -1016,7 +1018,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-base font-bold text-white sm:text-lg">
-                  {trueMode ? "True Dashboard (+5R/dzień)" : "Trading Dashboard"}
+                  {trueMode ? "True Dashboard (stop po +5R/dzień)" : "Trading Dashboard"}
                 </h2>
                 <p className="text-[11px] text-slate-400 sm:text-xs">
                   Overall Performance • Krzywa kapitału (R) • Setupy • Monthly Summary
@@ -1093,7 +1095,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           <section className={CARD}>
             <div className="mb-3 flex items-center justify-between gap-2">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
-                Krzywa Kapitału (Skumulowane R) {trueMode ? "• Cap +5R/dzień" : ""}
+                Krzywa Kapitału (Skumulowane R) {trueMode ? "• Stop po +5R/dzień" : ""}
               </h3>
               <span className="text-[11px] text-slate-400">
                 Max DD: <strong className="text-rose-400">-{fmt(stats.maxDrawdownR, 1)} R</strong>
