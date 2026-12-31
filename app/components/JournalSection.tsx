@@ -101,11 +101,11 @@ const MONTHS = [
 ];
 
 const CARD =
-  "rounded-2xl border border-emerald-500/15 bg-[#071312]/85 backdrop-blur-sm p-4 sm:p-5";
+  "w-full min-w-0 rounded-2xl border border-white/10 bg-[#0e1420]/90 p-3.5 shadow-lg shadow-black/20 backdrop-blur-sm sm:p-5";
 const SUBCARD =
-  "rounded-xl border border-emerald-500/10 bg-[#040c0c]/75 p-3 sm:p-3.5";
+  "min-w-0 rounded-xl border border-white/10 bg-[#070b12]/90 p-3";
 const INPUT =
-  "w-full rounded-xl border border-emerald-500/20 bg-[#040c0c]/90 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-400/60 focus:outline-none";
+  "w-full min-w-0 rounded-xl border border-white/15 bg-[#070b12] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-400/60 focus:outline-none sm:text-xs";
 const LABEL =
   "mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400";
 
@@ -147,11 +147,6 @@ function compareTradesDesc(a: TradeEntry, b: TradeEntry, indexA: number, indexB:
   return indexB - indexA;
 }
 
-/**
- * True Dashboard (+5R/dzień):
- * Jeśli w danym dniu skumulowany wynik osiągnie >= +5R,
- * kolejne trady z tego dnia NIE są wliczane w ogóle.
- */
 function applyTrueDashboardCap(list: TradeEntry[], enabled: boolean): TradeEntry[] {
   if (!enabled) return list;
 
@@ -253,15 +248,15 @@ function severityBadgeClass(severity: "HIGH" | "MEDIUM" | "LOW"): string {
 function EquityChart({ points }: { points: { label: string; value: number }[] }) {
   if (points.length === 0) {
     return (
-      <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-emerald-500/20 px-4 text-center text-xs text-slate-500 sm:h-56">
-        Dodaj pierwsze trade&apos;y, aby wygenerować wykres krzywej kapitału (R).
+      <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-white/15 px-4 text-center text-xs text-slate-500 sm:h-52">
+        Dodaj pierwsze trade&apos;y, aby wygenerować krzywą kapitału (R).
       </div>
     );
   }
 
   const width = 760;
   const height = 220;
-  const padX = 46;
+  const padX = 44;
   const padY = 20;
 
   const values = [0, ...points.map((p) => p.value)];
@@ -289,27 +284,31 @@ function EquityChart({ points }: { points: { label: string; value: number }[] })
   const last = series[series.length - 1].value;
   const strokeColor = last >= 0 ? "#10b981" : "#f43f5e";
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+  const yTicks = [0, 0.5, 1].map((t) => ({
     val: minVal + t * span,
     y: height - padY - t * (height - padY * 2),
   }));
 
   return (
-    <div className="overflow-x-auto no-scrollbar">
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-44 w-full min-w-[420px] sm:h-56">
+    <div className="w-full overflow-hidden">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="h-44 w-full sm:h-56"
+        preserveAspectRatio="none"
+      >
         <defs>
           <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.26" />
+            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
             <stop offset="100%" stopColor={strokeColor} stopOpacity="0" />
           </linearGradient>
         </defs>
         {yTicks.map((t, idx) => (
           <g key={idx}>
             <line
-              x1={padX} y1={t.y} x2={width - padX / 2} y2={t.y}
-              stroke="#12302d" strokeWidth="1" strokeDasharray="3 3"
+              x1={padX} y1={t.y} x2={width - 8} y2={t.y}
+              stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3"
             />
-            <text x={padX - 8} y={t.y + 4} textAnchor="end" fill="#64748b" fontSize="10">
+            <text x={padX - 6} y={t.y + 4} textAnchor="end" fill="#64748b" fontSize="11">
               {t.val.toFixed(1)}R
             </text>
           </g>
@@ -317,7 +316,7 @@ function EquityChart({ points }: { points: { label: string; value: number }[] })
         <path d={areaPath} fill="url(#eqGrad)" />
         <path
           d={linePath} fill="none" stroke={strokeColor}
-          strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+          strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"
         />
       </svg>
     </div>
@@ -336,30 +335,25 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [trueMode, setTrueMode] = useState<boolean>(false);
   const [payoutYear, setPayoutYear] = useState<2026 | 2027>(2026);
 
-  // Trade form
   const [tMonth, setTMonth] = useState("December");
   const [tDay, setTDay] = useState(String(new Date().getDate()));
   const [tSetup, setTSetup] = useState<string>(SPREADSHEET_SETUPS[0]);
   const [tRr, setTRr] = useState("3");
   const [tNotes, setTNotes] = useState("");
 
-  // Setups manager
   const [newSetupName, setNewSetupName] = useState("");
   const [showSetupManager, setShowSetupManager] = useState(false);
 
-  // Trade filters
   const [filterMonth, setFilterMonth] = useState("ALL");
   const [filterSetup, setFilterSetup] = useState("ALL");
   const [filterOutcome, setFilterOutcome] = useState<"ALL" | TradeOutcome>("ALL");
   const [filterQuery, setFilterQuery] = useState("");
 
-  // Trade edit
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState({
     month: "December", day: "", setup: "bpr", rr: "0", notes: "",
   });
 
-  // Payout form & edit
   const [pAccountId, setPAccountId] = useState("");
   const [pDate, setPDate] = useState(
     new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" })
@@ -374,10 +368,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     accountId: "", date: "", grossUsd: "", profitSplitPct: "90", usdPlnRate: "4.00", taxRatePct: "19", invoice: "",
   });
 
-  // Tax
   const [defaultTaxInput, setDefaultTaxInput] = useState("19");
 
-  // Account types form & edit
   const [atName, setAtName] = useState("");
   const [atSplit, setAtSplit] = useState("90");
   const [atFlag, setAtFlag] = useState("3");
@@ -387,7 +379,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     name: "", profitSplitPct: "90", flagAfterPayouts: "3", consistencyLimitPct: "30",
   });
 
-  // Accounts form & edit
   const [accId, setAccId] = useState("");
   const [accType, setAccType] = useState("50K Eval / PA");
   const [accCons, setAccCons] = useState("30");
@@ -399,7 +390,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     id: "", accountType: "50K Eval / PA", consistencyLimitPct: "30", profit: "0", maxDailyProfit: "0", payouts: "0",
   });
 
-  // AI
   const [aiYear, setAiYear] = useState<"ALL" | 2026 | 2027>(2026);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<MistakeAnalysis | null>(null);
@@ -954,7 +944,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd analizy AI.");
       setAiResult(json.analysis);
-      setAiMeta(`${json.modelUsed} (Gemini only) • ${json.analyzedCount} trade'ów`);
+      setAiMeta(`${json.modelUsed} • ${json.analyzedCount} trade'ów`);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "Błąd analizy AI.");
     } finally {
@@ -999,13 +989,13 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const previewOutcome = rrToOutcome(Number.isFinite(previewRr) ? previewRr : 0);
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-3.5 sm:space-y-4">
       {(msg || err) && (
         <div
-          className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium break-words ${
+          className={`break-words rounded-2xl border px-4 py-3 text-xs font-medium ${
             err
-              ? "border-rose-500/35 bg-rose-500/10 text-rose-300"
-              : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+              ? "border-rose-500/35 bg-rose-500/10 text-rose-200"
+              : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
           }`}
         >
           {err || msg}
@@ -1013,24 +1003,25 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       )}
 
       {activeTab === "dashboard" && (
-        <div className="space-y-4">
+        <div className="space-y-3.5 sm:space-y-4">
           <div className={CARD}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-base font-bold text-white sm:text-lg">
-                  {trueMode ? "True Dashboard (stop po +5R/dzień)" : "Trading Dashboard"}
+                  {trueMode ? "True Dashboard (+5R/dzień)" : "Trading Dashboard"}
                 </h2>
-                <p className="text-[11px] text-slate-400 sm:text-xs">
-                  Overall Performance • Krzywa kapitału (R) • Setupy • Monthly Summary
+                <p className="text-[11px] text-slate-400">
+                  Krzywa kapitału (R) • Setupy • Podsumowanie miesięczne
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-xs">
+
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                <div className="grid grid-cols-2 rounded-xl bg-[#070b12] p-0.5 text-xs ring-1 ring-white/10">
                   <button
                     type="button"
                     onClick={() => setTrueMode(false)}
-                    className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
-                      !trueMode ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-white"
+                    className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                      !trueMode ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400"
                     }`}
                   >
                     Zwykły
@@ -1038,64 +1029,90 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   <button
                     type="button"
                     onClick={() => setTrueMode(true)}
-                    className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
-                      trueMode ? "bg-amber-500/20 text-amber-300" : "text-slate-400 hover:text-white"
+                    className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                      trueMode ? "bg-amber-500/20 text-amber-300" : "text-slate-400"
                     }`}
                   >
                     True (+5R)
                   </button>
                 </div>
 
-                <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-[11px]">
-                  <button type="button" onClick={exportJson} className="rounded-lg px-2.5 py-1.5 text-slate-300 hover:text-white">
-                    Eksport
-                  </button>
-                  <button type="button" onClick={() => importInputRef.current?.click()} className="rounded-lg px-2.5 py-1.5 text-cyan-300 hover:text-cyan-200">
-                    Import
-                  </button>
-                  <button type="button" disabled={saving} onClick={restoreSeedTrades} className="rounded-lg px-2.5 py-1.5 text-amber-300 hover:text-amber-200 disabled:opacity-50">
-                    Seed
-                  </button>
-                </div>
-                <input ref={importInputRef} type="file" accept="application/json" onChange={importJson} className="hidden" />
-                <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-xs">
+                <div className="grid grid-cols-3 rounded-xl bg-[#070b12] p-0.5 text-xs ring-1 ring-white/10">
                   {(["ALL", 2026, 2027] as const).map((y) => (
                     <button
-                      key={String(y)} type="button" onClick={() => setDashYear(y)}
+                      key={String(y)}
+                      type="button"
+                      onClick={() => setDashYear(y)}
                       className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
-                        dashYear === y ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-white"
+                        dashYear === y ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400"
                       }`}
                     >
-                      {y === "ALL" ? "Wszystkie" : y}
+                      {y === "ALL" ? "All" : y}
                     </button>
                   ))}
                 </div>
               </div>
             </div>
 
+            <div className="mt-3 grid grid-cols-3 gap-1.5 sm:flex sm:justify-end">
+              <button
+                type="button"
+                onClick={exportJson}
+                className="rounded-xl border border-white/10 bg-[#070b12] px-2.5 py-2 text-[11px] font-medium text-slate-300 hover:text-white"
+              >
+                Eksport
+              </button>
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                className="rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-2 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20"
+              >
+                Import
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={restoreSeedTrades}
+                className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-2.5 py-2 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                Seed
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json"
+                onChange={importJson}
+                className="hidden"
+              />
+            </div>
+
             <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {[
                 { label: "Total R", value: `${stats.totalR >= 0 ? "+" : ""}${fmt(stats.totalR, 1)} R`, accent: stats.totalR >= 0 ? "text-emerald-400" : "text-rose-400" },
-                { label: "Win Rate (W/W+L)", value: `${fmt(stats.pureWinRate, 1)}%`, accent: "text-white" },
+                { label: "Win Rate", value: `${fmt(stats.pureWinRate, 1)}%`, accent: "text-white" },
                 { label: "Profit Factor", value: fmt(stats.profitFactor, 2), accent: "text-cyan-300" },
-                { label: "Max Drawdown", value: `-${fmt(stats.maxDrawdownR, 1)} R`, accent: "text-rose-400" },
-                { label: "Total Trades", value: `${stats.total} (${stats.wins}W/${stats.losses}L/${stats.be}BE)`, accent: "text-slate-100" },
-                { label: "Avg Win (R)", value: `${fmt(stats.avgWinR, 2)} R`, accent: "text-emerald-300" },
-                { label: "Streaks (W / L)", value: `${stats.maxWinStreak} / ${stats.maxLossStreak}`, accent: "text-amber-300" },
-                { label: "This Week R", value: `${weekR >= 0 ? "+" : ""}${fmt(weekR, 1)} R`, accent: weekR >= 0 ? "text-emerald-400" : "text-rose-400" },
+                { label: "Max DD", value: `-${fmt(stats.maxDrawdownR, 1)} R`, accent: "text-rose-400" },
+                { label: "Trades", value: `${stats.total} (${stats.wins}W/${stats.losses}L/${stats.be}BE)`, accent: "text-slate-100" },
+                { label: "Avg Win", value: `${fmt(stats.avgWinR, 2)} R`, accent: "text-emerald-300" },
+                { label: "Streaks", value: `${stats.maxWinStreak}W / ${stats.maxLossStreak}L`, accent: "text-amber-300" },
+                { label: "This Week", value: `${weekR >= 0 ? "+" : ""}${fmt(weekR, 1)} R`, accent: weekR >= 0 ? "text-emerald-400" : "text-rose-400" },
               ].map((k) => (
                 <div key={k.label} className={SUBCARD}>
-                  <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{k.label}</div>
-                  <div className={`mt-1 text-sm font-bold leading-tight sm:text-base ${k.accent}`}>{k.value}</div>
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                    {k.label}
+                  </div>
+                  <div className={`mt-1 truncate text-sm font-bold sm:text-base ${k.accent}`}>
+                    {k.value}
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
           <section className={CARD}>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
-                Krzywa Kapitału (Skumulowane R) {trueMode ? "• Stop po +5R/dzień" : ""}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                Krzywa Kapitału (R) {trueMode ? "• Stop +5R/dzień" : ""}
               </h3>
               <span className="text-[11px] text-slate-400">
                 Max DD: <strong className="text-rose-400">-{fmt(stats.maxDrawdownR, 1)} R</strong>
@@ -1104,70 +1121,135 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             <EquityChart points={stats.eqPoints} />
           </section>
 
-          <div className="grid gap-4 lg:grid-cols-3">
-            <section className={`${CARD} lg:col-span-2`}>
-              <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
-                Setup Performance
-              </h3>
-              <div className="overflow-x-auto no-scrollbar">
-                <table className="w-full min-w-[420px] text-left text-xs">
-                  <thead className="border-b border-emerald-500/15 text-[10px] uppercase text-slate-400">
-                    <tr>
-                      <th className="pb-2">Setup</th>
-                      <th className="pb-2 text-right">Trades</th>
-                      <th className="pb-2 text-right">W / L / BE</th>
-                      <th className="pb-2 text-right">WR%</th>
-                      <th className="pb-2 text-right">Total R</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-500/10">
-                    {stats.setupRows.map((row) => {
-                      const wr = row.wins + row.losses > 0 ? (row.wins / (row.wins + row.losses)) * 100 : 0;
-                      return (
-                        <tr key={row.setup} className="hover:bg-emerald-500/5">
-                          <td className="whitespace-nowrap py-2.5 font-semibold uppercase text-slate-200">{row.setup}</td>
-                          <td className="py-2.5 text-right text-slate-300">{row.trades}</td>
-                          <td className="whitespace-nowrap py-2.5 text-right text-slate-400">{row.wins}/{row.losses}/{row.be}</td>
-                          <td className="py-2.5 text-right text-slate-200">{fmt(wr, 1)}%</td>
-                          <td className={`whitespace-nowrap py-2.5 text-right font-bold ${row.r >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                            {row.r >= 0 ? "+" : ""}{fmt(row.r, 1)} R
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <section className={CARD}>
-              <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
+          {/* Prop Overview (na telefonie pełna szerokość, czyste 3 kolumny) */}
+          <section className={CARD}>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
                 Prop Overview ({payoutYear})
               </h3>
-              <div className="grid grid-cols-3 gap-2 lg:grid-cols-1">
-                <div className={SUBCARD}>
-                  <div className="text-[10px] uppercase text-slate-400">Konta</div>
-                  <div className="mt-1 text-base font-bold text-white sm:text-lg">{state?.accounts.length || 0}</div>
-                </div>
-                <div className={SUBCARD}>
-                  <div className="text-[10px] uppercase text-slate-400">Final USD</div>
-                  <div className="mt-1 text-base font-bold text-emerald-400 sm:text-lg">${fmt(payoutTotals.finalUsd)}</div>
-                </div>
-                <div className={SUBCARD}>
-                  <div className="text-[10px] uppercase text-slate-400">Final PLN</div>
-                  <div className="mt-1 text-base font-bold text-cyan-300 sm:text-lg">{fmt(payoutTotals.finalPln)} zł</div>
+              <span className="text-[11px] text-slate-400">{payoutTotals.count} wypłat</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className={`${SUBCARD} text-center`}>
+                <div className="text-[10px] uppercase text-slate-400">Konta</div>
+                <div className="mt-1 text-base font-bold text-white sm:text-lg">
+                  {state?.accounts.length || 0}
                 </div>
               </div>
-            </section>
-          </div>
+              <div className={`${SUBCARD} text-center`}>
+                <div className="text-[10px] uppercase text-slate-400">Final USD</div>
+                <div className="mt-1 truncate text-sm font-bold text-emerald-400 sm:text-lg">
+                  ${fmt(payoutTotals.finalUsd, 0)}
+                </div>
+              </div>
+              <div className={`${SUBCARD} text-center`}>
+                <div className="text-[10px] uppercase text-slate-400">Final PLN</div>
+                <div className="mt-1 truncate text-sm font-bold text-cyan-300 sm:text-lg">
+                  {fmt(payoutTotals.finalPln, 0)} zł
+                </div>
+              </div>
+            </div>
+          </section>
 
+          {/* Setup Performance (karty na telefonie, tabela na desktopie) */}
           <section className={CARD}>
-            <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
+            <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+              Setup Performance
+            </h3>
+
+            {/* Mobile */}
+            <div className="space-y-2 md:hidden">
+              {stats.setupRows.map((row) => {
+                const wr = row.wins + row.losses > 0 ? (row.wins / (row.wins + row.losses)) * 100 : 0;
+                return (
+                  <div key={row.setup} className={`${SUBCARD} flex items-center justify-between gap-2`}>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold uppercase text-white">
+                        {row.setup}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {row.trades} tr • {row.wins}/{row.losses}/{row.be} • WR {fmt(wr, 0)}%
+                      </div>
+                    </div>
+                    <div
+                      className={`shrink-0 text-sm font-bold ${
+                        row.r >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {row.r >= 0 ? "+" : ""}{fmt(row.r, 1)} R
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop */}
+            <div className="hidden md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
+                  <tr>
+                    <th className="pb-2">Setup</th>
+                    <th className="pb-2 text-right">Trades</th>
+                    <th className="pb-2 text-right">W / L / BE</th>
+                    <th className="pb-2 text-right">WR%</th>
+                    <th className="pb-2 text-right">Total R</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {stats.setupRows.map((row) => {
+                    const wr = row.wins + row.losses > 0 ? (row.wins / (row.wins + row.losses)) * 100 : 0;
+                    return (
+                      <tr key={row.setup} className="hover:bg-white/[0.03]">
+                        <td className="py-2.5 font-semibold uppercase text-slate-100">{row.setup}</td>
+                        <td className="py-2.5 text-right text-slate-300">{row.trades}</td>
+                        <td className="py-2.5 text-right text-slate-400">{row.wins}/{row.losses}/{row.be}</td>
+                        <td className="py-2.5 text-right text-slate-200">{fmt(wr, 1)}%</td>
+                        <td className={`py-2.5 text-right font-bold ${row.r >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                          {row.r >= 0 ? "+" : ""}{fmt(row.r, 1)} R
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Monthly Summary (karty na telefonie, tabela na desktopie) */}
+          <section className={CARD}>
+            <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
               Monthly Summary ({dashYear === "ALL" ? "Wszystkie lata" : dashYear})
             </h3>
-            <div className="overflow-x-auto no-scrollbar">
-              <table className="w-full min-w-[520px] text-left text-xs">
-                <thead className="border-b border-emerald-500/15 text-[10px] uppercase text-slate-400">
+
+            {/* Mobile */}
+            <div className="space-y-2 md:hidden">
+              {stats.monthRows
+                .filter((m) => m.trades > 0)
+                .map((m) => (
+                  <div key={m.month} className={`${SUBCARD} flex items-center justify-between gap-2`}>
+                    <div>
+                      <div className="text-xs font-bold text-white">{m.month}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {m.trades} tr • {m.wins}W/{m.losses}L/{m.be}BE • WR {fmt(m.wr, 0)}%
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className={`text-sm font-bold ${m.totalR >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                        {m.totalR >= 0 ? "+" : ""}{fmt(m.totalR, 1)} R
+                      </div>
+                      <div className="text-[10px] text-slate-400">Avg {fmt(m.avgR, 2)}R</div>
+                    </div>
+                  </div>
+                ))}
+              {stats.monthRows.every((m) => m.trades === 0) && (
+                <div className="text-xs text-slate-500">Brak trade&apos;ów w tym okresie.</div>
+              )}
+            </div>
+
+            {/* Desktop */}
+            <div className="hidden md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
                   <tr>
                     <th className="pb-2">Miesiąc</th>
                     <th className="pb-2 text-right">Trades</th>
@@ -1179,16 +1261,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <th className="pb-2 text-right">Avg R</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-emerald-500/10">
+                <tbody className="divide-y divide-white/5">
                   {stats.monthRows.map((m) => (
-                    <tr key={m.month} className={m.trades === 0 ? "text-slate-600" : "text-slate-200 hover:bg-emerald-500/5"}>
-                      <td className="whitespace-nowrap py-2 font-medium">{m.month}</td>
+                    <tr key={m.month} className={m.trades === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
+                      <td className="py-2 font-medium">{m.month}</td>
                       <td className="py-2 text-right">{m.trades}</td>
                       <td className="py-2 text-right text-emerald-400/90">{m.wins}</td>
                       <td className="py-2 text-right text-rose-400/90">{m.losses}</td>
                       <td className="py-2 text-right">{m.be}</td>
                       <td className="py-2 text-right">{m.trades ? `${fmt(m.wr, 1)}%` : "-"}</td>
-                      <td className={`whitespace-nowrap py-2 text-right font-semibold ${m.totalR > 0 ? "text-emerald-400" : m.totalR < 0 ? "text-rose-400" : ""}`}>
+                      <td className={`py-2 text-right font-semibold ${m.totalR > 0 ? "text-emerald-400" : m.totalR < 0 ? "text-rose-400" : ""}`}>
                         {m.trades ? `${m.totalR >= 0 ? "+" : ""}${fmt(m.totalR, 1)} R` : "-"}
                       </td>
                       <td className="py-2 text-right">{m.trades ? fmt(m.avgR, 2) : "-"}</td>
@@ -1218,26 +1300,31 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           .map(({ t }) => t);
 
         return (
-          <div className="space-y-4">
+          <div className="space-y-3.5 sm:space-y-4">
             <section className={CARD}>
               <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-white sm:text-sm">
-                    Dodaj nowy trade — {yearNum}
+                    Dodaj trade — {yearNum}
                   </h2>
-                  <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                    previewOutcome === "WIN" ? "bg-emerald-500/20 text-emerald-300"
-                      : previewOutcome === "LOSS" ? "bg-rose-500/20 text-rose-300"
-                      : "bg-slate-700/60 text-slate-200"
-                  }`}>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      previewOutcome === "WIN"
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : previewOutcome === "LOSS"
+                        ? "bg-rose-500/20 text-rose-300"
+                        : "bg-white/10 text-slate-200"
+                    }`}
+                  >
                     {previewOutcome}
                   </span>
                 </div>
                 <button
-                  type="button" onClick={() => setShowSetupManager((v) => !v)}
-                  className="rounded-xl border border-emerald-500/20 bg-[#040c0c] px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-emerald-400/50 hover:text-white"
+                  type="button"
+                  onClick={() => setShowSetupManager((v) => !v)}
+                  className="rounded-xl border border-white/15 bg-[#070b12] px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/5"
                 >
-                  {showSetupManager ? "Ukryj setupy" : "Zarządzaj setupami"}
+                  {showSetupManager ? "Ukryj setupy" : "Setupy"}
                 </button>
               </div>
 
@@ -1245,12 +1332,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 <div className={`${SUBCARD} mb-4`}>
                   <div className="mb-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <input
-                      value={newSetupName} onChange={(e) => setNewSetupName(e.target.value)}
+                      value={newSetupName}
+                      onChange={(e) => setNewSetupName(e.target.value)}
                       placeholder="Nowy setup, np. cisd, ifvg"
                       className={`${INPUT} sm:w-56`}
                     />
                     <button
-                      type="button" onClick={addSetup}
+                      type="button"
+                      onClick={addSetup}
                       className="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
                     >
                       + Dodaj setup
@@ -1258,9 +1347,18 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {setupList.map((s) => (
-                      <span key={s} className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-[#071312] px-2.5 py-1 text-[11px] font-semibold uppercase text-slate-200">
+                      <span
+                        key={s}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0e1420] px-2.5 py-1 text-[11px] font-semibold uppercase text-slate-200"
+                      >
                         {s}
-                        <button type="button" onClick={() => removeSetup(s)} className="text-slate-400 hover:text-rose-400">×</button>
+                        <button
+                          type="button"
+                          onClick={() => removeSetup(s)}
+                          className="text-slate-400 hover:text-rose-400"
+                        >
+                          ×
+                        </button>
                       </span>
                     ))}
                   </div>
@@ -1276,7 +1374,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </label>
                 <label className="block">
                   <span className={LABEL}>Dzień</span>
-                  <input value={tDay} onChange={(e) => setTDay(e.target.value)} placeholder="np. 14" className={INPUT} />
+                  <input value={tDay} onChange={(e) => setTDay(e.target.value)} placeholder="14" className={INPUT} />
                 </label>
                 <label className="block">
                   <span className={LABEL}>Setup</span>
@@ -1285,13 +1383,15 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   </select>
                 </label>
                 <label className="block">
-                  <span className={LABEL}>RR (-1/0/+R)</span>
-                  <input value={tRr} onChange={(e) => setTRr(e.target.value)} placeholder="np. 4.5" className={INPUT} />
+                  <span className={LABEL}>RR</span>
+                  <input value={tRr} onChange={(e) => setTRr(e.target.value)} placeholder="4.5" className={INPUT} />
                 </label>
                 <div className="col-span-2 flex items-end sm:col-span-1">
                   <button
-                    type="button" disabled={saving} onClick={() => addTrade(yearNum)}
-                    className="w-full rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => addTrade(yearNum)}
+                    className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
                   >
                     + Dodaj trade
                   </button>
@@ -1301,8 +1401,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               <label className="mt-3 block">
                 <span className={LABEL}>Notatki</span>
                 <input
-                  value={tNotes} onChange={(e) => setTNotes(e.target.value)}
-                  placeholder="np. fvg, tdo, 10am ko, błąd: za wczesne wejście"
+                  value={tNotes}
+                  onChange={(e) => setTNotes(e.target.value)}
+                  placeholder="np. fvg, tdo, 10am ko"
                   className={INPUT}
                 />
               </label>
@@ -1310,10 +1411,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
             <section className={CARD}>
               <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
                   MNQ Journal — {yearNum} ({yearTrades.length})
                 </h3>
-                <div className="grid grid-cols-2 gap-2 text-xs sm:flex sm:flex-wrap">
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                   <select value={filterMonth} onChange={(e) => setFilterMonth(e.target.value)} className={INPUT}>
                     <option value="ALL">Miesiące</option>
                     {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
@@ -1328,13 +1429,70 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <option value="LOSS">LOSS</option>
                     <option value="BE">BE</option>
                   </select>
-                  <input value={filterQuery} onChange={(e) => setFilterQuery(e.target.value)} placeholder="Szukaj..." className={`${INPUT} sm:w-40`} />
+                  <input value={filterQuery} onChange={(e) => setFilterQuery(e.target.value)} placeholder="Szukaj..." className={`${INPUT} sm:w-36`} />
                 </div>
               </div>
 
-              <div className="overflow-x-auto no-scrollbar">
-                <table className="w-full min-w-[660px] text-left text-xs">
-                  <thead className="border-b border-emerald-500/15 text-[10px] uppercase text-slate-400">
+              {/* Mobile: karty */}
+              <div className="space-y-2 md:hidden">
+                {yearTrades.map((t) => {
+                  const isEditing = editingId === t.id;
+                  return (
+                    <div key={t.id} className={SUBCARD}>
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <select value={editDraft.month} onChange={(e) => setEditDraft((d) => ({ ...d, month: e.target.value }))} className={INPUT}>
+                              {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
+                            </select>
+                            <input value={editDraft.day} onChange={(e) => setEditDraft((d) => ({ ...d, day: e.target.value }))} className={INPUT} placeholder="Dzień" />
+                            <select value={editDraft.setup} onChange={(e) => setEditDraft((d) => ({ ...d, setup: e.target.value }))} className={`${INPUT} uppercase`}>
+                              {setupList.map((s) => <option key={s} value={s} className="uppercase">{s}</option>)}
+                            </select>
+                            <input value={editDraft.rr} onChange={(e) => setEditDraft((d) => ({ ...d, rr: e.target.value }))} className={INPUT} placeholder="RR" />
+                          </div>
+                          <input value={editDraft.notes} onChange={(e) => setEditDraft((d) => ({ ...d, notes: e.target.value }))} className={INPUT} placeholder="Notatki" />
+                          <div className="flex justify-end gap-3 text-xs">
+                            <button type="button" onClick={() => saveEdit(t.id)} className="font-bold text-emerald-400">Zapisz</button>
+                            <button type="button" onClick={() => setEditingId(null)} className="text-slate-400">Anuluj</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-bold text-white">
+                                {t.month} {t.day || ""} •{" "}
+                                <span className="uppercase text-emerald-300">{t.setup}</span>
+                              </div>
+                              {t.notes && (
+                                <p className="mt-1 break-words text-[11px] text-slate-400">
+                                  {t.notes}
+                                </p>
+                              )}
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className={`text-sm font-bold ${t.rr > 0 ? "text-emerald-400" : t.rr < 0 ? "text-rose-400" : "text-slate-300"}`}>
+                                {t.rr > 0 ? `+${t.rr}` : t.rr} R
+                              </div>
+                              <div className="text-[10px] font-semibold text-slate-400">{t.outcome}</div>
+                            </div>
+                          </div>
+                          <div className="mt-2 flex justify-end gap-4 border-t border-white/5 pt-2 text-[11px]">
+                            <button type="button" onClick={() => startEdit(t)} className="font-semibold text-cyan-300">Edytuj</button>
+                            <button type="button" onClick={() => deleteTrade(t.id)} className="font-semibold text-rose-400">Usuń</button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop: tabela */}
+              <div className="hidden md:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
                     <tr>
                       <th className="pb-2">Month</th>
                       <th className="pb-2">Day</th>
@@ -1345,40 +1503,40 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       <th className="pb-2 text-right">Akcje</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-emerald-500/10">
+                  <tbody className="divide-y divide-white/5">
                     {yearTrades.map((t) => {
                       const isEditing = editingId === t.id;
                       return (
-                        <tr key={t.id} className="hover:bg-emerald-500/5">
-                          <td className="whitespace-nowrap py-2.5 text-slate-200">
+                        <tr key={t.id} className="hover:bg-white/[0.03]">
+                          <td className="py-2.5 text-slate-200">
                             {isEditing ? (
                               <select value={editDraft.month} onChange={(e) => setEditDraft((d) => ({ ...d, month: e.target.value }))} className={INPUT}>
                                 {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
                               </select>
                             ) : t.month}
                           </td>
-                          <td className="whitespace-nowrap py-2.5 text-slate-400">
+                          <td className="py-2.5 text-slate-400">
                             {isEditing ? (
-                              <input value={editDraft.day} onChange={(e) => setEditDraft((d) => ({ ...d, day: e.target.value }))} className="w-14 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-xs text-white" />
+                              <input value={editDraft.day} onChange={(e) => setEditDraft((d) => ({ ...d, day: e.target.value }))} className="w-14 rounded-lg border border-white/15 bg-[#070b12] px-1.5 py-1 text-xs text-white" />
                             ) : (t.day || "-")}
                           </td>
-                          <td className="whitespace-nowrap py-2.5 font-semibold uppercase text-slate-200">
+                          <td className="py-2.5 font-semibold uppercase text-slate-200">
                             {isEditing ? (
                               <select value={editDraft.setup} onChange={(e) => setEditDraft((d) => ({ ...d, setup: e.target.value }))} className={`${INPUT} uppercase`}>
                                 {setupList.map((s) => <option key={s} value={s} className="uppercase">{s}</option>)}
                               </select>
                             ) : t.setup}
                           </td>
-                          <td className={`whitespace-nowrap py-2.5 text-right font-bold ${t.rr > 0 ? "text-emerald-400" : t.rr < 0 ? "text-rose-400" : "text-slate-400"}`}>
+                          <td className={`py-2.5 text-right font-bold ${t.rr > 0 ? "text-emerald-400" : t.rr < 0 ? "text-rose-400" : "text-slate-400"}`}>
                             {isEditing ? (
-                              <input value={editDraft.rr} onChange={(e) => setEditDraft((d) => ({ ...d, rr: e.target.value }))} className="w-16 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-right text-xs text-white" />
+                              <input value={editDraft.rr} onChange={(e) => setEditDraft((d) => ({ ...d, rr: e.target.value }))} className="w-16 rounded-lg border border-white/15 bg-[#070b12] px-1.5 py-1 text-right text-xs text-white" />
                             ) : `${t.rr > 0 ? `+${t.rr}` : t.rr} R`}
                           </td>
-                          <td className="whitespace-nowrap py-2.5 text-center">
+                          <td className="py-2.5 text-center">
                             <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                               t.outcome === "WIN" ? "bg-emerald-500/20 text-emerald-300"
                                 : t.outcome === "LOSS" ? "bg-rose-500/20 text-rose-300"
-                                : "bg-slate-700/60 text-slate-300"
+                                : "bg-white/10 text-slate-300"
                             }`}>
                               {t.outcome}
                             </span>
@@ -1396,8 +1554,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                               </div>
                             ) : (
                               <div className="inline-flex gap-2.5">
-                                <button type="button" onClick={() => startEdit(t)} className="text-cyan-400 hover:text-cyan-300">Edytuj</button>
-                                <button type="button" onClick={() => deleteTrade(t.id)} className="text-rose-400/80 hover:text-rose-300">Usuń</button>
+                                <button type="button" onClick={() => startEdit(t)} className="text-cyan-300 hover:text-cyan-200">Edytuj</button>
+                                <button type="button" onClick={() => deleteTrade(t.id)} className="text-rose-400 hover:text-rose-300">Usuń</button>
                               </div>
                             )}
                           </td>
@@ -1413,16 +1571,20 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       })()}
 
       {activeTab === "payouts" && (
-        <div className="space-y-4">
+        <div className="space-y-3.5 sm:space-y-4">
           <section className={CARD}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">A. General Settings</div>
-                <h2 className="text-sm font-bold text-white sm:text-base">Podatki i parametry globalne</h2>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                  A. General Settings
+                </div>
+                <h2 className="text-sm font-bold text-white sm:text-base">
+                  Podatki i parametry globalne
+                </h2>
               </div>
               <div className="flex items-end gap-2">
                 <label className="block flex-1 sm:flex-none">
-                  <span className={LABEL}>Default Tax Rate (%)</span>
+                  <span className={LABEL}>Default Tax (%)</span>
                   <input value={defaultTaxInput} onChange={(e) => setDefaultTaxInput(e.target.value)} className={`${INPUT} sm:w-28`} />
                 </label>
                 <button type="button" onClick={saveDefaultTax} className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400">
@@ -1432,19 +1594,21 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             </div>
           </section>
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-3.5 lg:grid-cols-2 lg:gap-4">
             <section className={CARD}>
               <div className="mb-3">
-                <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">B. Account Types</div>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                  B. Account Types
+                </div>
                 <h3 className="text-sm font-bold text-white">Reguły typów kont prop</h3>
               </div>
-              <div className="mb-3 grid grid-cols-2 gap-2.5">
+              <div className="mb-3 grid grid-cols-2 gap-2">
                 <label className="col-span-2 block">
                   <span className={LABEL}>Account Type</span>
                   <input value={atName} onChange={(e) => setAtName(e.target.value)} placeholder="np. 150K PA" className={INPUT} />
                 </label>
                 <label className="block">
-                  <span className={LABEL}>Profit Split %</span>
+                  <span className={LABEL}>Split %</span>
                   <input value={atSplit} onChange={(e) => setAtSplit(e.target.value)} className={INPUT} />
                 </label>
                 <label className="block">
@@ -1459,69 +1623,54 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   + Dodaj typ konta
                 </button>
               </div>
-              <div className="overflow-x-auto no-scrollbar">
-                <table className="w-full min-w-[420px] text-left text-xs">
-                  <thead className="border-b border-emerald-500/15 text-[10px] uppercase text-slate-400">
-                    <tr>
-                      <th className="py-1.5">Account Type</th>
-                      <th className="py-1.5 text-right">Split %</th>
-                      <th className="py-1.5 text-right">Flag</th>
-                      <th className="py-1.5 text-right">Cons %</th>
-                      <th className="py-1.5 text-right">Akcje</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-500/10">
-                    {(state?.accountTypes || []).map((at) => {
-                      const isEditing = editingTypeId === at.id;
-                      return (
-                        <tr key={at.id}>
-                          <td className="whitespace-nowrap py-2 font-semibold text-white">
-                            {isEditing ? (
-                              <input value={typeDraft.name} onChange={(e) => setTypeDraft((d) => ({ ...d, name: e.target.value }))} className={INPUT} />
-                            ) : at.name}
-                          </td>
-                          <td className="py-2 text-right text-emerald-300">
-                            {isEditing ? (
-                              <input value={typeDraft.profitSplitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className="w-14 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-right text-xs text-white" />
-                            ) : `${at.profitSplitPct}%`}
-                          </td>
-                          <td className="py-2 text-right text-slate-300">
-                            {isEditing ? (
-                              <input value={typeDraft.flagAfterPayouts} onChange={(e) => setTypeDraft((d) => ({ ...d, flagAfterPayouts: e.target.value }))} className="w-12 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-right text-xs text-white" />
-                            ) : at.flagAfterPayouts}
-                          </td>
-                          <td className="py-2 text-right text-amber-300">
-                            {isEditing ? (
-                              <input value={typeDraft.consistencyLimitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, consistencyLimitPct: e.target.value }))} className="w-14 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-right text-xs text-white" />
-                            ) : `${at.consistencyLimitPct}%`}
-                          </td>
-                          <td className="whitespace-nowrap py-2 text-right">
-                            {isEditing ? (
-                              <div className="inline-flex gap-2">
-                                <button type="button" onClick={() => saveEditType(at.id)} className="font-semibold text-emerald-400">Zapisz</button>
-                                <button type="button" onClick={() => setEditingTypeId(null)} className="text-slate-400">Anuluj</button>
-                              </div>
-                            ) : (
-                              <div className="inline-flex gap-2">
-                                <button type="button" onClick={() => startEditType(at)} className="text-cyan-400 hover:text-cyan-300">Edytuj</button>
-                                <button type="button" onClick={() => deleteAccountType(at.id)} className="text-rose-400/80 hover:text-rose-300">Usuń</button>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+
+              {/* Karty zamiast szerokiej tabeli */}
+              <div className="space-y-2">
+                {(state?.accountTypes || []).map((at) => {
+                  const isEditing = editingTypeId === at.id;
+                  return (
+                    <div key={at.id} className={SUBCARD}>
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <input value={typeDraft.name} onChange={(e) => setTypeDraft((d) => ({ ...d, name: e.target.value }))} className={INPUT} />
+                          <div className="grid grid-cols-3 gap-2">
+                            <input value={typeDraft.profitSplitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className={INPUT} placeholder="Split" />
+                            <input value={typeDraft.flagAfterPayouts} onChange={(e) => setTypeDraft((d) => ({ ...d, flagAfterPayouts: e.target.value }))} className={INPUT} placeholder="Flag" />
+                            <input value={typeDraft.consistencyLimitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, consistencyLimitPct: e.target.value }))} className={INPUT} placeholder="Cons" />
+                          </div>
+                          <div className="flex justify-end gap-3 text-xs">
+                            <button type="button" onClick={() => saveEditType(at.id)} className="font-bold text-emerald-400">Zapisz</button>
+                            <button type="button" onClick={() => setEditingTypeId(null)} className="text-slate-400">Anuluj</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold text-white">{at.name}</div>
+                            <div className="text-[11px] text-slate-400">
+                              Split {at.profitSplitPct}% • Flag {at.flagAfterPayouts} • Cons {at.consistencyLimitPct}%
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 gap-3 text-[11px]">
+                            <button type="button" onClick={() => startEditType(at)} className="font-semibold text-cyan-300">Edytuj</button>
+                            <button type="button" onClick={() => deleteAccountType(at.id)} className="font-semibold text-rose-400">Usuń</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </section>
 
             <section className={CARD}>
               <div className="mb-3">
-                <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">C. Accounts</div>
-                <h3 className="text-sm font-bold text-white">Konta, pasek consistency i alerty</h3>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
+                  C. Accounts
+                </div>
+                <h3 className="text-sm font-bold text-white">Konta i consistency</h3>
               </div>
-              <div className="mb-3 grid grid-cols-2 gap-2.5">
+              <div className="mb-3 grid grid-cols-2 gap-2">
                 <label className="block">
                   <span className={LABEL}>Account ID</span>
                   <input value={accId} onChange={(e) => setAccId(e.target.value)} placeholder="PA-01" className={INPUT} />
@@ -1533,15 +1682,15 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   </select>
                 </label>
                 <label className="block">
-                  <span className={LABEL}>Consistency %</span>
+                  <span className={LABEL}>Cons %</span>
                   <input value={accCons} onChange={(e) => setAccCons(e.target.value)} className={INPUT} />
                 </label>
                 <label className="block">
-                  <span className={LABEL}>Profit (USD)</span>
+                  <span className={LABEL}>Profit ($)</span>
                   <input value={accProfit} onChange={(e) => setAccProfit(e.target.value)} className={INPUT} />
                 </label>
                 <label className="block">
-                  <span className={LABEL}>Max Daily Profit</span>
+                  <span className={LABEL}>Max Daily ($)</span>
                   <input value={accMaxDaily} onChange={(e) => setAccMaxDaily(e.target.value)} className={INPUT} />
                 </label>
                 <label className="block">
@@ -1552,14 +1701,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   + Dodaj konto
                 </button>
               </div>
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {(state?.accounts || []).map((a) => {
                   const isEditing = editingAccountId === a.id;
                   const c = calcConsistency(a);
                   const fillPct = Math.min(100, Math.max(0, c.pct));
                   const limitPos = Math.min(100, Math.max(0, c.limit));
                   return (
-                    <div key={a.id} className={`${SUBCARD} text-xs`}>
+                    <div key={a.id} className={SUBCARD}>
                       {isEditing ? (
                         <div className="space-y-2">
                           <div className="grid grid-cols-2 gap-2">
@@ -1572,29 +1721,27 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                             <input value={accountDraft.maxDailyProfit} onChange={(e) => setAccountDraft((d) => ({ ...d, maxDailyProfit: e.target.value }))} className={INPUT} placeholder="Max Daily" />
                             <input value={accountDraft.payouts} onChange={(e) => setAccountDraft((d) => ({ ...d, payouts: e.target.value }))} className={INPUT} placeholder="Payouts" />
                           </div>
-                          <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => saveEditAccount(a.id)} className="font-semibold text-emerald-400">Zapisz</button>
+                          <div className="flex justify-end gap-3 text-xs">
+                            <button type="button" onClick={() => saveEditAccount(a.id)} className="font-bold text-emerald-400">Zapisz</button>
                             <button type="button" onClick={() => setEditingAccountId(null)} className="text-slate-400">Anuluj</button>
                           </div>
                         </div>
                       ) : (
                         <>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-start justify-between gap-2 text-xs">
                             <div>
                               <span className="font-bold text-white">{a.id}</span>
                               <span className="ml-2 text-slate-400">{a.accountType}</span>
                             </div>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                              <span className="text-emerald-300">${fmt(a.profit, 0)}</span>
-                              <span className="text-slate-400">Max D: ${fmt(a.maxDailyProfit, 0)}</span>
-                              <span className={`font-semibold ${c.over ? "text-rose-400" : "text-emerald-400"}`}>
-                                {c.label}
-                              </span>
-                              <button type="button" onClick={() => startEditAccount(a)} className="text-cyan-400 hover:text-cyan-300">Edytuj</button>
-                              <button type="button" onClick={() => deleteAccount(a.id)} className="text-rose-400/80 hover:text-rose-300">Usuń</button>
-                            </div>
+                            <span className={`font-bold ${c.over ? "text-rose-400" : "text-emerald-400"}`}>
+                              {c.label}
+                            </span>
                           </div>
-                          <div className="relative mt-2 h-2 w-full overflow-hidden rounded-full bg-emerald-950">
+                          <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+                            <span>Profit: <strong className="text-emerald-300">${fmt(a.profit, 0)}</strong></span>
+                            <span>Max D: ${fmt(a.maxDailyProfit, 0)}</span>
+                          </div>
+                          <div className="relative mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
                             <div
                               className={`h-full transition-all ${c.over ? "bg-rose-500" : "bg-emerald-500"}`}
                               style={{ width: `${fillPct}%` }}
@@ -1602,8 +1749,11 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                             <div
                               className="absolute top-0 bottom-0 w-0.5 bg-amber-300"
                               style={{ left: `${limitPos}%` }}
-                              title={`Limit consistency: ${c.limit}%`}
                             />
+                          </div>
+                          <div className="mt-2 flex justify-end gap-4 text-[11px]">
+                            <button type="button" onClick={() => startEditAccount(a)} className="font-semibold text-cyan-300">Edytuj</button>
+                            <button type="button" onClick={() => deleteAccount(a.id)} className="font-semibold text-rose-400">Usuń</button>
                           </div>
                         </>
                       )}
@@ -1618,19 +1768,32 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           </div>
 
           <section className={CARD}>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-4 flex items-center justify-between gap-2">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">PAYOUTS</div>
-                <h3 className="text-sm font-bold text-white sm:text-base">Rejestr wypłat (USD / PLN)</h3>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                  PAYOUTS
+                </div>
+                <h3 className="text-sm font-bold text-white sm:text-base">
+                  Rejestr wypłat (USD / PLN)
+                </h3>
               </div>
-              <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-xs">
+              <div className="inline-flex rounded-xl bg-[#070b12] p-0.5 text-xs ring-1 ring-white/10">
                 {([2026, 2027] as const).map((y) => (
-                  <button key={y} type="button" onClick={() => setPayoutYear(y)} className={`rounded-lg px-3 py-1 font-semibold ${payoutYear === y ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400"}`}>{y}</button>
+                  <button
+                    key={y}
+                    type="button"
+                    onClick={() => setPayoutYear(y)}
+                    className={`rounded-lg px-3 py-1 font-semibold ${
+                      payoutYear === y ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400"
+                    }`}
+                  >
+                    {y}
+                  </button>
                 ))}
               </div>
             </div>
 
-            <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-7">
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-7">
               <label className="block">
                 <span className={LABEL}>Konto</span>
                 <select value={pAccountId} onChange={(e) => onSelectPayoutAccount(e.target.value)} className={INPUT}>
@@ -1638,7 +1801,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <option value="">Brak kont</option>
                   ) : (
                     (state?.accounts || []).map((a) => (
-                      <option key={a.id} value={a.id}>{a.id} ({a.accountType})</option>
+                      <option key={a.id} value={a.id}>{a.id}</option>
                     ))
                   )}
                 </select>
@@ -1648,7 +1811,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 <input type="date" value={pDate} onChange={(e) => setPDate(e.target.value)} className={INPUT} />
               </label>
               <label className="block">
-                <span className={LABEL}>Gross USD</span>
+                <span className={LABEL}>Gross ($)</span>
                 <input value={pGross} onChange={(e) => setPGross(e.target.value)} placeholder="2500" className={INPUT} />
               </label>
               <label className="block">
@@ -1664,15 +1827,71 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 <input value={pInvoice} onChange={(e) => setPInvoice(e.target.value)} placeholder="INV-01" className={INPUT} />
               </label>
               <div className="col-span-2 flex items-end sm:col-span-1">
-                <button type="button" onClick={addPayout} className="w-full rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400">
+                <button type="button" onClick={addPayout} className="w-full rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400">
                   + Dodaj
                 </button>
               </div>
             </div>
 
-            <div className="overflow-x-auto no-scrollbar">
-              <table className="w-full min-w-[740px] text-left text-xs">
-                <thead className="border-b border-emerald-500/15 text-[10px] uppercase text-slate-400">
+            {/* Mobile: karty wypłat */}
+            <div className="space-y-2 md:hidden">
+              {payoutRows.map((r) => {
+                const isEditing = editingPayoutId === r.id;
+                return (
+                  <div key={r.id} className={SUBCARD}>
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <select value={payoutDraft.accountId} onChange={(e) => setPayoutDraft((d) => ({ ...d, accountId: e.target.value }))} className={INPUT}>
+                            {(state?.accounts || []).map((a) => <option key={a.id} value={a.id}>{a.id}</option>)}
+                          </select>
+                          <input type="date" value={payoutDraft.date} onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))} className={INPUT} />
+                          <input value={payoutDraft.grossUsd} onChange={(e) => setPayoutDraft((d) => ({ ...d, grossUsd: e.target.value }))} className={INPUT} placeholder="Gross" />
+                          <input value={payoutDraft.profitSplitPct} onChange={(e) => setPayoutDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className={INPUT} placeholder="Split %" />
+                        </div>
+                        <div className="flex justify-end gap-3 text-xs">
+                          <button type="button" onClick={() => saveEditPayout(r.id)} className="font-bold text-emerald-400">Zapisz</button>
+                          <button type="button" onClick={() => setEditingPayoutId(null)} className="text-slate-400">Anuluj</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold text-white">{r.accountId}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {r.date} • Gross ${fmt(r.grossUsd, 0)} ({r.profitSplitPct}%)
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-sm font-bold text-emerald-400">${fmt(r.finalUsd, 0)}</div>
+                            <div className="text-[11px] font-semibold text-cyan-300">{fmt(r.finalPln, 0)} zł</div>
+                          </div>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between border-t border-white/5 pt-2 text-[11px]">
+                          <span className="text-slate-500">{r.invoice || "—"}</span>
+                          <div className="flex gap-4">
+                            <button type="button" onClick={() => startEditPayout(r)} className="font-semibold text-cyan-300">Edytuj</button>
+                            <button type="button" onClick={() => deletePayout(r.id)} className="font-semibold text-rose-400">Usuń</button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="flex items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2.5 text-xs font-bold text-white">
+                <span>TOTAL ({payoutTotals.count})</span>
+                <span className="text-emerald-300">
+                  ${fmt(payoutTotals.finalUsd, 0)} / {fmt(payoutTotals.finalPln, 0)} zł
+                </span>
+              </div>
+            </div>
+
+            {/* Desktop: tabela wypłat */}
+            <div className="hidden md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
                   <tr>
                     <th className="py-2">Account</th>
                     <th className="py-2">Date</th>
@@ -1686,66 +1905,43 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <th className="py-2 text-right">Akcje</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-emerald-500/10">
+                <tbody className="divide-y divide-white/5">
                   {payoutRows.map((r) => {
                     const isEditing = editingPayoutId === r.id;
                     return (
                       <tr key={r.id}>
-                        <td className="whitespace-nowrap py-2 font-semibold text-white">
+                        <td className="py-2 font-semibold text-white">
                           {isEditing ? (
                             <select value={payoutDraft.accountId} onChange={(e) => setPayoutDraft((d) => ({ ...d, accountId: e.target.value }))} className={INPUT}>
                               {(state?.accounts || []).map((a) => <option key={a.id} value={a.id}>{a.id}</option>)}
                             </select>
                           ) : r.accountId}
                         </td>
-                        <td className="whitespace-nowrap py-2 text-slate-400">
-                          {isEditing ? (
-                            <input type="date" value={payoutDraft.date} onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))} className={INPUT} />
-                          ) : r.date}
-                        </td>
-                        <td className="whitespace-nowrap py-2 text-right text-slate-200">
-                          {isEditing ? (
-                            <input value={payoutDraft.grossUsd} onChange={(e) => setPayoutDraft((d) => ({ ...d, grossUsd: e.target.value }))} className="w-20 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-right text-xs text-white" />
-                          ) : `$${fmt(r.grossUsd)}`}
-                        </td>
-                        <td className="whitespace-nowrap py-2 text-right text-slate-400">
-                          {isEditing ? (
-                            <input value={payoutDraft.profitSplitPct} onChange={(e) => setPayoutDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className="w-14 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-right text-xs text-white" />
-                          ) : `${r.profitSplitPct}%`}
-                        </td>
-                        <td className="whitespace-nowrap py-2 text-right text-emerald-300">${fmt(r.shareUsd)}</td>
-                        <td className="whitespace-nowrap py-2 text-right text-rose-300">-${fmt(r.taxUsd)}</td>
-                        <td className="whitespace-nowrap py-2 text-right font-bold text-emerald-400">${fmt(r.finalUsd)}</td>
-                        <td className="whitespace-nowrap py-2 text-right font-bold text-cyan-300">{fmt(r.finalPln)} zł</td>
-                        <td className="whitespace-nowrap py-2 text-slate-400">
-                          {isEditing ? (
-                            <input value={payoutDraft.invoice} onChange={(e) => setPayoutDraft((d) => ({ ...d, invoice: e.target.value }))} className="w-20 rounded-lg border border-emerald-500/20 bg-[#040c0c] px-1.5 py-1 text-xs text-white" />
-                          ) : (r.invoice || "—")}
-                        </td>
-                        <td className="whitespace-nowrap py-2 text-right">
-                          {isEditing ? (
-                            <div className="inline-flex gap-2">
-                              <button type="button" onClick={() => saveEditPayout(r.id)} className="font-semibold text-emerald-400">Zapisz</button>
-                              <button type="button" onClick={() => setEditingPayoutId(null)} className="text-slate-400">Anuluj</button>
-                            </div>
-                          ) : (
-                            <div className="inline-flex gap-2">
-                              <button type="button" onClick={() => startEditPayout(r)} className="text-cyan-400 hover:text-cyan-300">Edytuj</button>
-                              <button type="button" onClick={() => deletePayout(r.id)} className="text-rose-400/80 hover:text-rose-300">Usuń</button>
-                            </div>
-                          )}
+                        <td className="py-2 text-slate-400">{r.date}</td>
+                        <td className="py-2 text-right text-slate-200">${fmt(r.grossUsd)}</td>
+                        <td className="py-2 text-right text-slate-400">{r.profitSplitPct}%</td>
+                        <td className="py-2 text-right text-emerald-300">${fmt(r.shareUsd)}</td>
+                        <td className="py-2 text-right text-rose-300">-${fmt(r.taxUsd)}</td>
+                        <td className="py-2 text-right font-bold text-emerald-400">${fmt(r.finalUsd)}</td>
+                        <td className="py-2 text-right font-bold text-cyan-300">{fmt(r.finalPln)} zł</td>
+                        <td className="py-2 text-slate-400">{r.invoice || "—"}</td>
+                        <td className="py-2 text-right">
+                          <div className="inline-flex gap-2">
+                            <button type="button" onClick={() => startEditPayout(r)} className="text-cyan-300">Edytuj</button>
+                            <button type="button" onClick={() => deletePayout(r.id)} className="text-rose-400">Usuń</button>
+                          </div>
                         </td>
                       </tr>
                     );
                   })}
-                  <tr className="border-t border-emerald-500/25 bg-[#040c0c]/70 font-bold text-white">
-                    <td className="whitespace-nowrap py-2.5" colSpan={2}>TOTAL ({payoutTotals.count})</td>
-                    <td className="whitespace-nowrap py-2.5 text-right">${fmt(payoutTotals.grossUsd)}</td>
-                    <td className="py-2.5" />
-                    <td className="whitespace-nowrap py-2.5 text-right text-emerald-300">${fmt(payoutTotals.shareUsd)}</td>
-                    <td className="whitespace-nowrap py-2.5 text-right text-rose-300">-${fmt(payoutTotals.taxUsd)}</td>
-                    <td className="whitespace-nowrap py-2.5 text-right text-emerald-400">${fmt(payoutTotals.finalUsd)}</td>
-                    <td className="whitespace-nowrap py-2.5 text-right text-cyan-300">{fmt(payoutTotals.finalPln)} zł</td>
+                  <tr className="border-t border-white/15 bg-[#070b12] font-bold text-white">
+                    <td className="py-2.5" colSpan={2}>TOTAL ({payoutTotals.count})</td>
+                    <td className="py-2.5 text-right">${fmt(payoutTotals.grossUsd)}</td>
+                    <td />
+                    <td className="py-2.5 text-right text-emerald-300">${fmt(payoutTotals.shareUsd)}</td>
+                    <td className="py-2.5 text-right text-rose-300">-${fmt(payoutTotals.taxUsd)}</td>
+                    <td className="py-2.5 text-right text-emerald-400">${fmt(payoutTotals.finalUsd)}</td>
+                    <td className="py-2.5 text-right text-cyan-300">{fmt(payoutTotals.finalPln)} zł</td>
                     <td colSpan={2} />
                   </tr>
                 </tbody>
@@ -1759,23 +1955,30 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         <section className={CARD}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-base font-bold text-white sm:text-lg">AI Analiza Błędów i Notatek</h2>
-              <p className="text-[11px] text-slate-400 sm:text-xs">
-                Wyłącznie Gemini • Wzorce z notatek, serii W/L i RR (bez zmyślania inwalidacji setupów).
+              <h2 className="text-base font-bold text-white sm:text-lg">
+                AI Analiza Błędów i Notatek
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                Wzorce z notatek, serii W/L i RR.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {aiResult && (
                 <button
-                  type="button" onClick={copyAiReport}
-                  className="rounded-xl border border-emerald-500/20 bg-[#040c0c] px-3 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-400/50"
+                  type="button"
+                  onClick={copyAiReport}
+                  className="rounded-xl border border-white/15 bg-[#070b12] px-3 py-2 text-xs font-semibold text-slate-200"
                 >
                   {copiedAi ? "Skopiowano" : "Kopiuj"}
                 </button>
               )}
               <select
                 value={String(aiYear)}
-                onChange={(e) => setAiYear(e.target.value === "ALL" ? "ALL" : (Number(e.target.value) as 2026 | 2027))}
+                onChange={(e) =>
+                  setAiYear(
+                    e.target.value === "ALL" ? "ALL" : (Number(e.target.value) as 2026 | 2027)
+                  )
+                }
                 className={`${INPUT} w-auto`}
               >
                 <option value="2026">2026</option>
@@ -1783,8 +1986,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 <option value="ALL">Wszystkie</option>
               </select>
               <button
-                type="button" disabled={aiLoading} onClick={runAiAnalysis}
-                className="flex-1 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50 sm:flex-none"
+                type="button"
+                disabled={aiLoading}
+                onClick={runAiAnalysis}
+                className="flex-1 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 sm:flex-none"
               >
                 {aiLoading ? "Analizuję..." : "Uruchom analizę AI"}
               </button>
@@ -1796,7 +2001,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           {aiResult && (
             <div className="mt-4 space-y-4">
               {aiResult.metricsSnapshot && (
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                   <div className={SUBCARD}>
                     <div className="text-[10px] uppercase text-slate-400">Trades</div>
                     <div className="mt-1 text-base font-bold text-white">{aiResult.metricsSnapshot.tradesCount}</div>
@@ -1833,70 +2038,30 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 {aiResult.headlineTakeaway && (
                   <div className="mt-1 text-sm font-bold text-white sm:text-base">{aiResult.headlineTakeaway}</div>
                 )}
-                <p className="mt-2 text-xs leading-relaxed text-slate-200 sm:text-sm">{aiResult.summary}</p>
+                <p className="mt-2 break-words text-xs leading-relaxed text-slate-200 sm:text-sm">{aiResult.summary}</p>
               </div>
 
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-rose-300">Priorytetowe błędy i wycieki R</h3>
-                  <span className="text-[11px] text-slate-500">{normalizedMistakes.length} pozycji</span>
-                </div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  {normalizedMistakes.map((m, i) => (
-                    <div key={`${m.title}-${i}`} className={`${SUBCARD} border-rose-500/20`}>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="text-xs font-bold text-white sm:text-sm">{i + 1}. {m.title}</div>
-                        <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold ${severityBadgeClass(m.severity)}`}>
-                          {m.severity}
-                        </span>
-                      </div>
-                      {m.evidence && (
-                        <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                          <strong className="text-slate-200">Dowód:</strong> {m.evidence}
-                        </p>
-                      )}
-                      {m.fix && (
-                        <p className="mt-2 rounded-lg border border-emerald-500/15 bg-[#071312] px-3 py-2 text-xs text-emerald-200">
-                          <strong className="text-emerald-400">Korekta:</strong> {m.fix}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Setupy (wg danych)</h3>
-                <div className="grid gap-3 md:grid-cols-3">
-                  {normalizedPlaybook.map((s, i) => (
-                    <div key={`${s.setup}-${i}`} className={`${SUBCARD} flex flex-col justify-between border-amber-500/20`}>
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-xs font-bold text-emerald-200">{s.setup}</span>
-                          <span className="text-xs font-semibold text-cyan-300">{s.action}</span>
-                        </div>
-                        <p className="mt-2.5 text-xs leading-relaxed text-slate-200">{s.rationale}</p>
-                      </div>
-                      <div className="mt-3 border-t border-emerald-500/10 pt-2 text-[11px] text-slate-400">
-                        <strong className="text-slate-200">Uwaga:</strong> {s.invalidation}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className={SUBCARD}>
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Reguły na kolejną sesję NY</h3>
-                <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {(aiResult.nextSessionRules || []).map((rule, i) => (
-                    <li key={`${i}-${rule.slice(0, 12)}`} className="flex items-start gap-2.5 rounded-xl border border-emerald-500/10 bg-[#071312] px-3 py-2.5 text-xs text-slate-200">
-                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-500/20 text-[11px] font-bold text-emerald-300">
-                        {i + 1}
+              <div className="grid gap-3 md:grid-cols-2">
+                {normalizedMistakes.map((m, i) => (
+                  <div key={`${m.title}-${i}`} className={`${SUBCARD} border-rose-500/20`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs font-bold text-white sm:text-sm">{i + 1}. {m.title}</div>
+                      <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold ${severityBadgeClass(m.severity)}`}>
+                        {m.severity}
                       </span>
-                      <span className="leading-relaxed">{rule}</span>
-                    </li>
-                  ))}
-                </ul>
+                    </div>
+                    {m.evidence && (
+                      <p className="mt-2 break-words text-xs text-slate-400">
+                        <strong className="text-slate-200">Dowód:</strong> {m.evidence}
+                      </p>
+                    )}
+                    {m.fix && (
+                      <p className="mt-2 break-words rounded-lg border border-emerald-500/15 bg-[#0e1420] px-3 py-2 text-xs text-emerald-200">
+                        <strong className="text-emerald-400">Korekta:</strong> {m.fix}
+                      </p>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           )}
