@@ -58,21 +58,21 @@ export type JournalState = {
   updatedAt: string;
 };
 
-export type MistakeItem = {
+type MistakeItem = {
   title: string;
   severity: "HIGH" | "MEDIUM" | "LOW";
   evidence: string;
   fix: string;
 };
 
-export type SetupPlaybookItem = {
+type SetupPlaybookItem = {
   setup: string;
   action: string;
   rationale: string;
   invalidation: string;
 };
 
-export type AnalysisMetricsSnapshot = {
+type AnalysisMetricsSnapshot = {
   tradesCount: number;
   wins: number;
   losses: number;
@@ -85,7 +85,7 @@ export type AnalysisMetricsSnapshot = {
   strongestSetup: string;
 };
 
-export type MistakeAnalysis = {
+type MistakeAnalysis = {
   summary: string;
   headlineTakeaway: string;
   metricsSnapshot: AnalysisMetricsSnapshot;
@@ -373,8 +373,12 @@ function buildMetricsSnapshot(trades: TradeEntry[]): AnalysisMetricsSnapshot {
     totalR: Number(totalR.toFixed(2)),
     avgR: Number(avgR.toFixed(2)),
     expectancyR: Number(avgR.toFixed(2)),
-    weakestSetup: weakest ? `${weakest[0].toUpperCase()} (${weakest[1].r >= 0 ? "+" : ""}${weakest[1].r.toFixed(2)}R)` : "n/a",
-    strongestSetup: strongest ? `${strongest[0].toUpperCase()} (${strongest[1].r >= 0 ? "+" : ""}${strongest[1].r.toFixed(2)}R)` : "n/a",
+    weakestSetup: weakest
+      ? `${weakest[0].toUpperCase()} (${weakest[1].r >= 0 ? "+" : ""}${weakest[1].r.toFixed(2)}R)`
+      : "n/a",
+    strongestSetup: strongest
+      ? `${strongest[0].toUpperCase()} (${strongest[1].r >= 0 ? "+" : ""}${strongest[1].r.toFixed(2)}R)`
+      : "n/a",
   };
 }
 
@@ -447,33 +451,35 @@ export async function POST(req: Request) {
       }));
 
       const prompt = [
-        "Jesteś starszym analitykiem ryzyka i egzekucji dla tradera futures MNQ (sesja NY 09:30-16:00, ICT/SMC).",
-        "Przeanalizuj WYŁĄCZNIE poniższe dane z journala (zero szukania w sieci, zero ogólników).",
+        "Jesteś analitykiem ryzyka i egzekucji dla tradera futures MNQ (sesja NY 09:30-16:00).",
+        "Przeanalizuj WYŁĄCZNIE poniższe dane z journala (notatki, serie strat/wygranych, RR, rozkład wyników).",
+        "ZAKAZ: Nie wymyślaj definicji setupów ani 'warunków inwalidacji setupu', bo nie znasz pełnych reguł wejścia tradera.",
+        "Skup się na: (1) wzorcach z notatek, (2) seriach strat/wygranych (np. zachowanie po stratach z rzędu), (3) dniach z kluczowymi newsami jeśli pojawiają się w notatkach, (4) konkretnych limitach sesyjnych.",
         `Metryki: ${JSON.stringify(metricsSnapshot)}`,
         "Dane trade'ów (JSON):",
         JSON.stringify(compactTrades),
         "",
         "Zwróć WYŁĄCZNIE poprawny obiekt JSON w formacie:",
         JSON.stringify({
-          headlineTakeaway: "Jedno konkretne zdanie podsumowujące główny wyciek R",
-          summary: "2-3 zdania rzeczowej diagnozy sesji i rozkładu setupów",
+          headlineTakeaway: "Jedno konkretne zdanie podsumowujące główny wyciek R z notatek/serii",
+          summary: "2-3 zdania rzeczowej diagnozy opartej wyłącznie na notatkach i wynikach",
           topMistakes: [
             {
-              title: "Krótka nazwa błędu",
+              title: "Krótka nazwa błędu z notatek/serii",
               severity: "HIGH",
-              evidence: "Konkretne liczby/setup/notatki z danych",
-              fix: "Konkretna zmiana w egzekucji",
+              evidence: "Konkretne cytaty/motywy z notatek, liczby lub serie W/L",
+              fix: "Konkretna reguła zachowania (np. stop po stratach lub redukcja w dni newsowe)",
             },
           ],
           setupActions: [
             {
-              setup: "np. FVG / IFVG / BPR",
-              action: "Zwiększ selektywność / Ogranicz / Utrzymaj",
-              rationale: "Krótkie uzasadnienie z próby",
-              invalidation: "Warunek rezygnacji z trade'a",
+              setup: "nazwa z danych",
+              action: "Obserwuj / Ogranicz / Utrzymaj",
+              rationale: "Uzasadnienie wyłącznie z RR i notatek w próbie",
+              invalidation: "Brak — oceń na wykresie wg własnych reguł",
             },
           ],
-          nextSessionRules: ["Reguła 1 przed otwarciem NY", "Reguła 2", "Reguła 3"],
+          nextSessionRules: ["Reguła 1 z notatek/serii", "Reguła 2", "Reguła 3"],
         }),
       ].join("\n");
 
@@ -521,7 +527,7 @@ export async function POST(req: Request) {
               ? {
                   title: `Błąd #${idx + 1}`,
                   severity: "MEDIUM",
-                  evidence: "Wynika z rozkładu wyników w próbce.",
+                  evidence: "Wynika z rozkładu wyników i notatek w próbce.",
                   fix: item,
                 }
               : {
@@ -540,13 +546,13 @@ export async function POST(req: Request) {
                   setup: "MNQ",
                   action: "Aktualizacja",
                   rationale: item,
-                  invalidation: "Brak potwierdzenia struktury sesji.",
+                  invalidation: "Brak — oceń na wykresie wg własnych reguł",
                 }
               : {
                   setup: String(item.setup || "MNQ").toUpperCase(),
                   action: String(item.action || "Dostosuj"),
                   rationale: String(item.rationale || ""),
-                  invalidation: String(item.invalidation || ""),
+                  invalidation: String(item.invalidation || "Brak — oceń na wykresie wg własnych reguł"),
                 }
           )
         : [];
