@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type } from "@google/genai";
 import { Redis } from "@upstash/redis";
 
+export const maxDuration = 25;
+
 const redisUrl =
   process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
 const redisToken =
@@ -12,7 +14,7 @@ const redis =
     ? new Redis({ url: redisUrl, token: redisToken })
     : null;
 
-// Aktualne modele Gemini API (bez 2.5 / 2.0)
+// Aktualne modele Gemini (bez wycofanych 2.5 Pro/Flash oraz 2.0 Flash)
 const GEMINI_MODELS = [
   "gemini-3.8-flash",
   "gemini-3.6-flash",
@@ -93,10 +95,6 @@ function isoToWarsawDateKey(isoDate: string): string {
   }
 }
 
-/**
- * 1. TradingView Economic Calendar API (dynamicznie dla dat historycznych, bieżących i przyszłych)
- * Filtr: WYŁĄCZNIE kraj = US (USD) oraz importance = 1 (High Impact).
- */
 async function getTradingViewHighImpactUSD(
   dateKey: string
 ): Promise<MacroEvent[]> {
@@ -113,7 +111,7 @@ async function getTradingViewHighImpactUSD(
 
     const res = await fetch(url, {
       cache: "no-store",
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(3500),
       headers: {
         Origin: "https://www.tradingview.com",
         Referer: "https://www.tradingview.com/",
@@ -149,9 +147,6 @@ async function getTradingViewHighImpactUSD(
   }
 }
 
-/**
- * 2. Forex Factory JSON (bieżący tydzień jako dodatkowe potwierdzenie USD High Impact)
- */
 async function getForexFactoryThisWeekUSD(
   dateKey: string
 ): Promise<MacroEvent[]> {
@@ -160,7 +155,7 @@ async function getForexFactoryThisWeekUSD(
       "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
       {
         cache: "no-store",
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(2500),
         headers: {
           "User-Agent": "Mozilla/5.0 (compatible; NQBiasDashboard/1.0)",
         },
@@ -196,26 +191,19 @@ function mergeHighImpactEvents(
   ffEvents: MacroEvent[]
 ): MacroEvent[] {
   const map = new Map<string, MacroEvent>();
-
   for (const ev of [...tvEvents, ...ffEvents]) {
     const normTitle = ev.title
       .toLowerCase()
       .replace(/[^a-z0-9]/g, "")
       .slice(0, 18);
     const key = `${ev.timePL}-${normTitle}`;
-    if (!map.has(key)) {
-      map.set(key, ev);
-    }
+    if (!map.has(key)) map.set(key, ev);
   }
-
   return Array.from(map.values()).sort((a, b) =>
     a.isoDate.localeCompare(b.isoDate)
   );
 }
 
-/**
- * 3. Wyszukiwanie statusu sesji CME / NYSE (święta i early close) — bez dat na sztywno
- */
 async function checkCmeHolidayViaLangSearch(
   dateKey: string
 ): Promise<SearchSnippet[]> {
@@ -233,20 +221,20 @@ async function checkCmeHolidayViaLangSearch(
         query: `site:cmegroup.com OR site:nyse.com "holiday" OR "early close" equity index futures ${dateKey}`,
         freshness: "noLimit",
         summary: false,
-        count: 5,
+        count: 4,
       }),
       cache: "no-store",
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(2500),
     });
 
     if (!res.ok) return [];
     const json = await res.json();
     const values: any[] = json?.data?.webPages?.value || [];
 
-    return values.slice(0, 5).map((item) => ({
+    return values.slice(0, 4).map((item) => ({
       title: String(item?.name || ""),
       url: String(item?.url || ""),
-      snippet: String(item?.snippet || item?.summary || "").slice(0, 280),
+      snippet: String(item?.snippet || item?.summary || "").slice(0, 240),
     }));
   } catch {
     return [];
@@ -260,7 +248,6 @@ function buildAvoidWindowFromEvents(
   if (events.length === 0) {
     return `${nyOpenHour}:30–${nyOpenHour}:45 PL (otwarcie NY)`;
   }
-
   const first = events[0];
   if (first.timePL && /^\d{2}:\d{2}$/.test(first.timePL)) {
     const [hh, mm] = first.timePL.split(":").map(Number);
@@ -273,7 +260,6 @@ function buildAvoidWindowFromEvents(
       ).padStart(2, "0")}`;
     return `${fmt(startMin)}–${fmt(endMin)} PL (${first.title})`;
   }
-
   return `${nyOpenHour}:30–${nyOpenHour}:45 PL (otwarcie NY)`;
 }
 
@@ -295,12 +281,18 @@ function cleanJsonText(raw: string): string {
     .trim();
 }
 
-async function generateWithFallback(
+async function generateWithBudget(
   ai: GoogleGenAI,
   prompt: string,
-  schema: any
+  schema: any,
+  budgetMs = 4500
 ): Promise<{ text: string; modelUsed: string } | null> {
+  const deadline = Date.now() + budgetMs;
+
   for (const modelName of GEMINI_MODELS) {
+    const remaining = deadline - Date.now();
+    if (remaining < 900) break;
+
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       const response = await Promise.race([
@@ -313,14 +305,14 @@ async function generateWithFallback(
           },
         }),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("timeout")), 8000);
+          timer = setTimeout(() => reject(new Error("timeout")), remaining);
         }),
       ]);
       if (response?.text) {
         return { text: cleanJsonText(response.text), modelUsed: modelName };
       }
     } catch {
-      // kolejny model
+      // Kolejny model w ramach pozostałego budżetu
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -369,14 +361,18 @@ export async function GET(req: NextRequest) {
     const cacheKey = "mnq_session:" + targetKey;
 
     if (redis && !forceRefresh) {
-      const cached: any = await redis.get(cacheKey);
-      if (cached && cached.sessionClosePL && cached.avoidWindowPL) {
-        return NextResponse.json({ ...cached, cached: true });
+      try {
+        const cached: any = await redis.get(cacheKey);
+        if (cached && cached.sessionClosePL && cached.avoidWindowPL) {
+          return NextResponse.json({ ...cached, cached: true });
+        }
+      } catch {
+        // Ignoruj błąd odczytu Redis
       }
     }
 
     if (isWeekend(targetKey)) {
-      const weekendPayload = {
+      return NextResponse.json({
         dateKey: targetKey,
         updatedAt: new Date().toISOString(),
         modelUsed: "calendar-weekend",
@@ -389,8 +385,8 @@ export async function GET(req: NextRequest) {
         sessionClosePL: "Rynek zamknięty (weekend)",
         avoidWindowPL: "Cały dzień (brak sesji)",
         majorNews: [],
-      };
-      return NextResponse.json({ ...weekendPayload, cached: false });
+        cached: false,
+      });
     }
 
     const diffHours = getPlNyOffsetHours(targetKey);
@@ -399,11 +395,17 @@ export async function GET(req: NextRequest) {
     const cmeCloseHour = 17 + diffHours;
     const defaultClosePL = `${nyCloseHour}:00 PL (NY) / ${cmeCloseHour}:00 PL (CME MNQ)`;
 
-    const [tvEvents, ffEvents, cmeSnippets] = await Promise.all([
+    // Dla dat historycznych pomijamy powolny LangSearch CME (i tak jest niezmienne),
+    // żeby nie blokować przeglądania kalendarza.
+    const [tvRes, ffRes, cmeRes] = await Promise.allSettled([
       getTradingViewHighImpactUSD(targetKey),
-      getForexFactoryThisWeekUSD(targetKey),
-      checkCmeHolidayViaLangSearch(targetKey),
+      isHistorical ? Promise.resolve([]) : getForexFactoryThisWeekUSD(targetKey),
+      isHistorical ? Promise.resolve([]) : checkCmeHolidayViaLangSearch(targetKey),
     ]);
+
+    const tvEvents = tvRes.status === "fulfilled" ? tvRes.value : [];
+    const ffEvents = ffRes.status === "fulfilled" ? ffRes.value : [];
+    const cmeSnippets = cmeRes.status === "fulfilled" ? cmeRes.value : [];
 
     const highImpactEvents = mergeHighImpactEvents(tvEvents, ffEvents);
     const majorNews = highImpactEvents.map(formatEventLine);
@@ -418,100 +420,83 @@ export async function GET(req: NextRequest) {
     if (cmeSnippets.length > 0) sources.push("CME/NYSE Search");
     const searchSource = sources.length
       ? sources.join(" + ")
+      : isHistorical
+      ? "TradingView Archive (brak High Impact USD)"
       : "TradingView/CME (brak High Impact USD)";
 
+    // Dla dat historycznych składamy odpowiedź od razu bez czekania na Gemini
     const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      const noAiPayload = {
-        dateKey: targetKey,
-        updatedAt: new Date().toISOString(),
-        modelUsed: "direct-api",
-        searchSource,
-        verified: true,
-        shouldTrade: highImpactEvents.length > 0 ? "CAUTION" : "YES",
-        tradeVerdictTitle:
-          highImpactEvents.length > 0
-            ? `${highImpactEvents.length}x High Impact USD`
-            : "Brak High Impact USD",
-        tradeReason:
-          highImpactEvents.length > 0
-            ? `Wykryto ${highImpactEvents.length} wydarzeń High Impact dla USD (MNQ).`
-            : `Brak wydarzeń High Impact dla USD w tym dniu. Standardowa sesja NY (otwarcie ${nyOpenHour}:30 PL).`,
-        isBankHoliday: false,
-        sessionClosePL: defaultClosePL,
-        avoidWindowPL: computedAvoidWindow,
-        majorNews,
+    let parsed: any = null;
+    let modelUsed = "direct-api";
+
+    if (!isHistorical && apiKey) {
+      const ai = new GoogleGenAI({ apiKey });
+      const cmeText = cmeSnippets.length
+        ? cmeSnippets
+            .map(
+              (s, i) =>
+                `[${i + 1}] ${s.title}\nURL: ${s.url}\nOpis: ${s.snippet}`
+            )
+            .join("\n\n")
+        : "- Brak wzmianek o święcie lub skróconej sesji na CME/NYSE.";
+
+      const prompt = [
+        "Jesteś asystentem tradera kontraktów futures MNQ (Nasdaq 100).",
+        `Data sesji: ${targetKey} (BIEŻĄCA).`,
+        "Nie używaj żadnej listy świąt z pamięci. Opieraj się wyłącznie na poniższych danych.",
+        "",
+        "Potwierdzone wydarzenia USD HIGH IMPACT:",
+        majorNews.length
+          ? majorNews.map((n) => `- ${n}`).join("\n")
+          : "- Brak High Impact USD w tym dniu.",
+        "",
+        "Wyniki CME / NYSE:",
+        cmeText,
+        "",
+        `Standardowe zamknięcie sesji: ${defaultClosePL}`,
+        `Wyliczone okno do uniknięcia: ${computedAvoidWindow}`,
+        "",
+        "Zwróć JSON wyłącznie po polsku:",
+        '1. shouldTrade: "NO" | "CAUTION" | "YES".',
+        "2. isBankHoliday: boolean.",
+        `3. sessionClosePL: string (domyślnie "${defaultClosePL}").`,
+        "4. tradeVerdictTitle: krótki nagłówek 2-6 słów.",
+        "5. tradeReason: 1-2 zdania podsumowania dla tradera MNQ.",
+      ].join("\n");
+
+      const schema = {
+        type: Type.OBJECT,
+        properties: {
+          shouldTrade: { type: Type.STRING, enum: ["YES", "CAUTION", "NO"] },
+          isBankHoliday: { type: Type.BOOLEAN },
+          sessionClosePL: { type: Type.STRING },
+          tradeVerdictTitle: { type: Type.STRING },
+          tradeReason: { type: Type.STRING },
+        },
+        required: [
+          "shouldTrade",
+          "isBankHoliday",
+          "sessionClosePL",
+          "tradeVerdictTitle",
+          "tradeReason",
+        ],
       };
-      if (redis) {
-        await redis.set(
-          cacheKey,
-          noAiPayload,
-          isHistorical ? undefined : { ex: 14400 }
-        );
-        await redis.sadd("mnq_session_dates", targetKey);
+
+      const aiResult = await generateWithBudget(ai, prompt, schema, 4500);
+      if (aiResult) {
+        try {
+          parsed = JSON.parse(aiResult.text);
+          modelUsed = aiResult.modelUsed;
+        } catch {
+          parsed = null;
+        }
       }
-      return NextResponse.json({ ...noAiPayload, cached: false });
     }
-
-    const ai = new GoogleGenAI({ apiKey });
-
-    const cmeText = cmeSnippets.length
-      ? cmeSnippets
-          .map(
-            (s, i) => `[${i + 1}] ${s.title}\nURL: ${s.url}\nOpis: ${s.snippet}`
-          )
-          .join("\n\n")
-      : "- Brak wzmianek o święcie lub skróconej sesji na CME/NYSE.";
-
-    const prompt = [
-      "Jesteś asystentem tradera kontraktów futures MNQ (Nasdaq 100).",
-      `Data sesji: ${targetKey} (${isHistorical ? "HISTORYCZNA" : "BIEŻĄCA"}).`,
-      "Nie używaj żadnej listy świąt z pamięci. Opieraj się wyłącznie na poniższych danych.",
-      "",
-      "Potwierdzone wydarzenia USD HIGH IMPACT (TradingView / Forex Factory):",
-      majorNews.length
-        ? majorNews.map((n) => `- ${n}`).join("\n")
-        : "- Brak High Impact USD w tym dniu.",
-      "",
-      "Wyniki CME / NYSE (czy jest święto / early close dla Equity Index Futures):",
-      cmeText,
-      "",
-      `Standardowe zamknięcie sesji w tym dniu (gdy brak early close): ${defaultClosePL}`,
-      `Wyliczone okno do uniknięcia na bazie High Impact USD: ${computedAvoidWindow}`,
-      "",
-      "Zwróć JSON wyłącznie po polsku:",
-      '1. shouldTrade: "NO" (pełne zamknięcie giełdy USA wg CME/NYSE), "CAUTION" (early close lub High Impact USD), albo "YES".',
-      "2. isBankHoliday: boolean (true TYLKO jeśli źródła CME/NYSE potwierdzają święto lub early close dla akcji/MNQ).",
-      `3. sessionClosePL: jeśli jest early close z CME/NYSE — podaj godzinę w PL; w przeciwnym razie dokładnie "${defaultClosePL}".`,
-      "4. tradeVerdictTitle: krótki nagłówek 2-6 słów.",
-      "5. tradeReason: 1-2 zdania podsumowania dla tradera MNQ.",
-    ].join("\n");
-
-    const schema = {
-      type: Type.OBJECT,
-      properties: {
-        shouldTrade: { type: Type.STRING, enum: ["YES", "CAUTION", "NO"] },
-        isBankHoliday: { type: Type.BOOLEAN },
-        sessionClosePL: { type: Type.STRING },
-        tradeVerdictTitle: { type: Type.STRING },
-        tradeReason: { type: Type.STRING },
-      },
-      required: [
-        "shouldTrade",
-        "isBankHoliday",
-        "sessionClosePL",
-        "tradeVerdictTitle",
-        "tradeReason",
-      ],
-    };
-
-    const aiResult = await generateWithFallback(ai, prompt, schema);
-    const parsed = aiResult ? JSON.parse(aiResult.text) : null;
 
     const payload = {
       dateKey: targetKey,
       updatedAt: new Date().toISOString(),
-      modelUsed: aiResult?.modelUsed || "direct-api",
+      modelUsed: isHistorical ? "tradingview-history" : modelUsed,
       searchSource,
       verified: true,
       shouldTrade:
@@ -521,12 +506,14 @@ export async function GET(req: NextRequest) {
         parsed?.tradeVerdictTitle ||
         (highImpactEvents.length > 0
           ? `${highImpactEvents.length}x High Impact USD`
+          : isHistorical
+          ? "Archiwum (brak High Impact USD)"
           : "Standardowa sesja NY"),
       tradeReason:
         parsed?.tradeReason ||
         (highImpactEvents.length > 0
           ? `Wykryto ${highImpactEvents.length} wydarzeń High Impact dla USD.`
-          : `Brak wydarzeń High Impact dla USD. Standardowa sesja MNQ.`),
+          : `Brak wydarzeń High Impact dla USD. Standardowa sesja MNQ (otwarcie ${nyOpenHour}:30 PL).`),
       isBankHoliday: Boolean(parsed?.isBankHoliday),
       sessionClosePL: parsed?.sessionClosePL || defaultClosePL,
       avoidWindowPL:
@@ -537,12 +524,16 @@ export async function GET(req: NextRequest) {
     };
 
     if (redis) {
-      await redis.set(
-        cacheKey,
-        payload,
-        isHistorical ? undefined : { ex: 14400 }
-      );
-      await redis.sadd("mnq_session_dates", targetKey);
+      try {
+        await redis.set(
+          cacheKey,
+          payload,
+          isHistorical ? undefined : { ex: 14400 }
+        );
+        await redis.sadd("mnq_session_dates", targetKey);
+      } catch {
+        // Ignoruj błąd zapisu Redis
+      }
     }
 
     return NextResponse.json({ ...payload, cached: false });
