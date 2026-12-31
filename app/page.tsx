@@ -20,6 +20,7 @@ type SessionData = {
 
 type MainTab = "session" | JournalTab;
 
+const DAILY_CAP_R = 5;
 const MIN_DATE_KEY = "2026-01-01";
 const MIN_YEAR = 2026;
 const HIGH_IMPACT_REGEX =
@@ -73,7 +74,7 @@ const NAV_TABS: { id: MainTab; label: string }[] = [
 export default function HomePage() {
   const todayKey = getTodayPL();
   const [tab, setTab] = useState<MainTab>("session");
-  const [data, setData] = useState<SessionData | null>(null);
+  const [data, setData] = useState<SessionData null |>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [calendarTrueMode, setCalendarTrueMode] = useState<boolean>(false);
@@ -186,21 +187,33 @@ export default function HomePage() {
       grouped.set(key, arr);
     }
 
-    const out = new Map<string, { rr: number; wr: number | null; count: number }>();
+    const out = new Map<string, { rr: number; wr: number | null; count: number; wins: number; losses: number }>();
     for (const [key, list] of grouped.entries()) {
-      const rawRr = list.reduce((s, x) => s + (Number(x.rr) || 0), 0);
-      const rr = calendarTrueMode && rawRr > 5 ? 5 : rawRr;
-      const w = list.filter((x) => x.outcome === "WIN").length;
-      const l = list.filter((x) => x.outcome === "LOSS").length;
-      const wr = w + l > 0 ? (w / (w + l)) * 100 : null;
-      out.set(key, { rr, wr, count: list.length });
+      let runningR = 0;
+      let wins = 0;
+      let losses = 0;
+      let counted = 0;
+
+      for (const t of list) {
+        if (calendarTrueMode && runningR >= DAILY_CAP_R) {
+          continue;
+        }
+        const rr = Number(t.rr) || 0;
+        runningR += rr;
+        counted++;
+        if (t.outcome === "WIN") wins++;
+        if (t.outcome === "LOSS") losses++;
+      }
+
+      const wr = wins + losses > 0 ? (wins / (wins + losses)) * 100 : null;
+      out.set(key, { rr: runningR, wr, count: counted, wins, losses });
     }
     return out;
   }, [trades, calendarTrueMode]);
 
   const calendarWeeks = useMemo(() => {
     const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
-    type Cell = { key: string | null; day: number | null; rr: number; wr: number | null; count: number };
+    type Cell = { key: string | null; day: number | null; rr: number; wr: number | null; count: number; wins: number; losses: number };
     const weeks: { days: Cell[]; weekRr: number; weekWins: number; weekLosses: number }[] = [];
 
     let currentWeek: Cell[] = [];
@@ -213,26 +226,19 @@ export default function HomePage() {
 
       if (!firstWeekdayAdded) {
         for (let i = 0; i < dow - 1; i++) {
-          currentWeek.push({ key: null, day: null, rr: 0, wr: null, count: 0 });
+          currentWeek.push({ key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0 });
         }
         firstWeekdayAdded = true;
       }
 
       const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
-      const m = dayMetricsMap.get(key) || { rr: 0, wr: null, count: 0 };
+      const m = dayMetricsMap.get(key) || { rr: 0, wr: null, count: 0, wins: 0, losses: 0 };
       currentWeek.push({ key, day: d, ...m });
 
       if (currentWeek.length === 5) {
         const weekRr = currentWeek.reduce((s, c) => s + (c.count > 0 ? c.rr : 0), 0);
-        const weekTrades = trades.filter((t) => {
-          const mIdx = MONTHS_EN.findIndex((mName) => mName.toLowerCase() === (t.month || "").toLowerCase());
-          const dn = parseDayNum(t.day);
-          if (Number(t.year) !== viewYear || mIdx !== viewMonth || !dn) return false;
-          const k = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(dn)}`;
-          return currentWeek.some((c) => c.key === k);
-        });
-        const weekWins = weekTrades.filter((t) => t.outcome === "WIN").length;
-        const weekLosses = weekTrades.filter((t) => t.outcome === "LOSS").length;
+        const weekWins = currentWeek.reduce((s, c) => s + c.wins, 0);
+        const weekLosses = currentWeek.reduce((s, c) => s + c.losses, 0);
         weeks.push({ days: currentWeek, weekRr, weekWins, weekLosses });
         currentWeek = [];
       }
@@ -240,23 +246,16 @@ export default function HomePage() {
 
     if (currentWeek.length > 0) {
       while (currentWeek.length < 5) {
-        currentWeek.push({ key: null, day: null, rr: 0, wr: null, count: 0 });
+        currentWeek.push({ key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0 });
       }
       const weekRr = currentWeek.reduce((s, c) => s + (c.count > 0 ? c.rr : 0), 0);
-      const weekTrades = trades.filter((t) => {
-        const mIdx = MONTHS_EN.findIndex((mName) => mName.toLowerCase() === (t.month || "").toLowerCase());
-        const dn = parseDayNum(t.day);
-        if (Number(t.year) !== viewYear || mIdx !== viewMonth || !dn) return false;
-        const k = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(dn)}`;
-        return currentWeek.some((c) => c.key === k);
-      });
-      const weekWins = weekTrades.filter((t) => t.outcome === "WIN").length;
-      const weekLosses = weekTrades.filter((t) => t.outcome === "LOSS").length;
+      const weekWins = currentWeek.reduce((s, c) => s + c.wins, 0);
+      const weekLosses = currentWeek.reduce((s, c) => s + c.losses, 0);
       weeks.push({ days: currentWeek, weekRr, weekWins, weekLosses });
     }
 
     return weeks;
-  }, [viewYear, viewMonth, dayMetricsMap, trades]);
+  }, [viewYear, viewMonth, dayMetricsMap]);
 
   const monthSummary = useMemo(() => {
     const prefix = `${viewYear}-${pad2(viewMonth + 1)}-`;
@@ -266,17 +265,12 @@ export default function HomePage() {
     for (const [key, m] of dayMetricsMap.entries()) {
       if (!key.startsWith(prefix)) continue;
       rr += m.rr;
-    }
-    for (const t of trades) {
-      const mIdx = MONTHS_EN.findIndex((mName) => mName.toLowerCase() === (t.month || "").toLowerCase());
-      if (Number(t.year) === viewYear && mIdx === viewMonth) {
-        if (t.outcome === "WIN") wins++;
-        if (t.outcome === "LOSS") losses++;
-      }
+      wins += m.wins;
+      losses += m.losses;
     }
     const wr = wins + losses > 0 ? (wins / (wins + losses)) * 100 : null;
     return { rr, wr };
-  }, [viewYear, viewMonth, dayMetricsMap, trades]);
+  }, [viewYear, viewMonth, dayMetricsMap]);
 
   const verdictStyle =
     data?.shouldTrade === "YES"
@@ -661,7 +655,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {tab !== "session" && <JournalSection activeTab={tab} />}
+      {tab !== "session" && <JournalSection activeTab="{tab}"/>}
     </main>
   );
 }
