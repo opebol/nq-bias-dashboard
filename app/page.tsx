@@ -67,7 +67,7 @@ const NAV_TABS: { id: MainTab; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
   { id: "2026", label: "2026" },
   { id: "2027", label: "2027" },
-  { id: "payouts", label: "Payouts & Settings" },
+  { id: "payouts", label: "Payouts" },
   { id: "ai", label: "AI Błędy" },
 ];
 
@@ -292,412 +292,436 @@ export default function HomePage() {
   const verdictStyle =
     data?.shouldTrade === "YES"
       ? {
-          card: "border-emerald-500/40 bg-emerald-500/10",
-          badge: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+          card: "border-emerald-500/30 bg-emerald-500/[0.08]",
+          badge: "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30",
           label: "TAK — TRADUJ",
         }
       : data?.shouldTrade === "NO"
       ? {
-          card: "border-rose-500/50 bg-rose-500/10",
-          badge: "bg-rose-500/20 text-rose-200 border-rose-500/50",
+          card: "border-rose-500/35 bg-rose-500/[0.08]",
+          badge: "bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/30",
           label: "NIE — ODPUSZCZAMY",
         }
       : {
-          card: "border-amber-500/40 bg-amber-500/10",
-          badge: "bg-amber-500/20 text-amber-200 border-amber-500/40",
+          card: "border-amber-500/35 bg-amber-500/[0.08]",
+          badge: "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/30",
           label: "OSTROŻNIE",
         };
 
   return (
-    <main className="mx-auto w-full max-w-6xl overflow-x-clip px-3 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
-      <header className="mb-4 flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-800/80 bg-[#0d1320]/90 p-3.5 backdrop-blur sm:mb-6 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 ring-1 ring-emerald-500/30 sm:h-10 sm:w-10">
-            <span className="text-sm font-black tracking-tighter text-emerald-400">
-              MNQ
-            </span>
-          </div>
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-bold tracking-tight text-white sm:text-lg">
-              NQ Dashboard
-            </h1>
-            <p className="truncate text-[11px] text-slate-400">
-              MNQ Session • Journal • Payouts • AI Coach
-            </p>
-          </div>
-        </div>
-
-        <nav className="no-scrollbar flex w-full min-w-0 items-center gap-1 overflow-x-auto rounded-2xl border border-emerald-500/15 bg-[#071312]/95 p-1 sm:w-auto">
-          {NAV_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-[11px] font-semibold transition sm:px-3.5 sm:py-2 sm:text-xs ${
-                tab === t.id
-                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40"
-                  : "text-slate-300/80 hover:bg-white/5 hover:text-white"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-      </header>
-
-      {tab === "session" && (
-        <div className="mx-auto w-full min-w-0 max-w-4xl space-y-3.5 sm:space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center rounded-xl border border-slate-800 bg-[#0d1320]">
-              <button
-                type="button"
-                onClick={() => stepDay(-1)}
-                disabled={loading || selectedDate <= MIN_DATE_KEY}
-                className="px-2.5 py-2 text-sm text-slate-100 hover:bg-slate-800 disabled:opacity-40 sm:px-3"
-              >
-                ←
-              </button>
-              <span className="border-x border-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-200 sm:px-3">
-                {selectedDate}
-              </span>
-              <button
-                type="button"
-                onClick={() => stepDay(1)}
-                disabled={loading || selectedDate >= todayKey}
-                className="px-2.5 py-2 text-sm text-slate-100 hover:bg-slate-800 disabled:opacity-40 sm:px-3"
-              >
-                →
-              </button>
+    <div className="min-h-screen w-full overflow-x-clip bg-[#070b12] text-slate-100">
+      <main className="mx-auto w-full max-w-6xl px-3 py-4 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-7">
+        {/* Header + Nawigacja (zero poziomego scrolla — siatka 3x2 na telefonie) */}
+        <header className="mb-4 flex w-full flex-col gap-3 rounded-2xl border border-white/10 bg-[#0e1420]/90 p-3.5 shadow-xl shadow-black/20 backdrop-blur-md sm:mb-6 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-4">
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/25 to-cyan-500/20 ring-1 ring-emerald-400/30">
+                <span className="text-xs font-black tracking-tight text-emerald-300">
+                  MNQ
+                </span>
+              </div>
+              <div className="min-w-0">
+                <h1 className="truncate text-base font-bold tracking-tight text-white">
+                  NQ Dashboard
+                </h1>
+                <p className="truncate text-[11px] text-slate-400">
+                  Sesja • Journal • Payouts • AI
+                </p>
+              </div>
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <nav className="grid w-full grid-cols-3 gap-1.5 rounded-xl bg-[#070b12]/90 p-1 ring-1 ring-white/5 sm:flex sm:w-auto sm:items-center">
+            {NAV_TABS.map((t) => (
               <button
+                key={t.id}
                 type="button"
-                onClick={() => loadSession(selectedDate, true)}
-                disabled={loading}
-                className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-40 sm:px-3"
+                onClick={() => setTab(t.id)}
+                className={`rounded-lg px-2 py-2 text-center text-[11px] font-semibold transition sm:px-3.5 sm:text-xs ${
+                  tab === t.id
+                    ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40"
+                    : "text-slate-400 hover:bg-white/5 hover:text-white"
+                }`}
               >
-                Odśwież
+                {t.label}
               </button>
-              {selectedDate !== todayKey && (
+            ))}
+          </nav>
+        </header>
+
+        {tab === "session" && (
+          <div className="mx-auto w-full max-w-4xl space-y-3.5 sm:space-y-4">
+            {/* Pasek daty */}
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="grid grid-cols-[44px_1fr_44px] items-center rounded-xl border border-white/10 bg-[#0e1420] sm:flex">
                 <button
                   type="button"
-                  onClick={goToToday}
-                  disabled={loading}
-                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 sm:px-3"
+                  onClick={() => stepDay(-1)}
+                  disabled={loading || selectedDate <= MIN_DATE_KEY}
+                  className="py-2.5 text-center text-sm text-slate-200 hover:bg-white/5 disabled:opacity-35 sm:px-3.5"
                 >
-                  Dzisiaj
+                  ←
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setCalendarOpen((v) => !v)}
-                className="rounded-xl border border-slate-700 bg-[#0d1320] px-2.5 py-2 text-xs font-medium text-slate-100 hover:border-slate-500 sm:px-3"
-              >
-                {calendarOpen ? "Ukryj" : "Kalendarz"}
-              </button>
+                <span className="border-x border-white/10 py-2.5 text-center text-xs font-semibold tracking-wide text-slate-100 sm:px-4">
+                  {selectedDate}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => stepDay(1)}
+                  disabled={loading || selectedDate >= todayKey}
+                  className="py-2.5 text-center text-sm text-slate-200 hover:bg-white/5 disabled:opacity-35 sm:px-3.5"
+                >
+                  →
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                <button
+                  type="button"
+                  onClick={() => loadSession(selectedDate, true)}
+                  disabled={loading}
+                  className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-40"
+                >
+                  Odśwież
+                </button>
+                {selectedDate !== todayKey ? (
+                  <button
+                    type="button"
+                    onClick={goToToday}
+                    disabled={loading}
+                    className="rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    Dzisiaj
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setCalendarOpen((v) => !v)}
+                    className="rounded-xl border border-white/15 bg-[#0e1420] px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-white/5"
+                  >
+                    {calendarOpen ? "Ukryj kalendarz" : "Kalendarz"}
+                  </button>
+                )}
+                {selectedDate !== todayKey && (
+                  <button
+                    type="button"
+                    onClick={() => setCalendarOpen((v) => !v)}
+                    className="col-span-2 rounded-xl border border-white/15 bg-[#0e1420] px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-white/5 sm:col-span-1"
+                  >
+                    {calendarOpen ? "Ukryj kalendarz" : "Kalendarz"}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
 
-          {calendarOpen && (
-            <section className="w-full min-w-0 rounded-2xl border border-slate-800 bg-[#0d1320]/95 p-2.5 sm:p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (viewMonth === 0) {
-                        setViewMonth(11);
-                        setViewYear((y) => Math.max(MIN_YEAR, y - 1));
-                      } else {
-                        setViewMonth((m) => m - 1);
-                      }
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-sm text-white hover:bg-slate-700"
-                  >
-                    ←
-                  </button>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-white sm:text-sm">
-                      {MONTH_NAMES[viewMonth]} {viewYear}
-                    </div>
-                    <div className="truncate text-[10px] text-slate-400 sm:text-[11px]">
-                      Miesiąc:{" "}
-                      <span
-                        className={
-                          monthSummary.rr >= 0
-                            ? "font-bold text-emerald-400"
-                            : "font-bold text-rose-400"
+            {calendarOpen && (
+              <section className="w-full rounded-2xl border border-white/10 bg-[#0e1420]/95 p-2.5 sm:p-4">
+                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center justify-between gap-2 sm:justify-start">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (viewMonth === 0) {
+                          setViewMonth(11);
+                          setViewYear((y) => Math.max(MIN_YEAR, y - 1));
+                        } else {
+                          setViewMonth((m) => m - 1);
                         }
-                      >
-                        {monthSummary.rr >= 0 ? "+" : ""}
-                        {monthSummary.rr.toFixed(1)}R
-                      </span>
-                      {monthSummary.wr !== null && ` • WR ${monthSummary.wr.toFixed(0)}%`}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (viewMonth === 11) {
-                        setViewMonth(0);
-                        setViewYear((y) => y + 1);
-                      } else {
-                        setViewMonth((m) => m + 1);
-                      }
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-sm text-white hover:bg-slate-700"
-                  >
-                    →
-                  </button>
-                </div>
-
-                <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setCalendarTrueMode(false)}
-                    className={`rounded-lg px-2 py-1 font-semibold ${
-                      !calendarTrueMode
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "text-slate-400"
-                    }`}
-                  >
-                    Zwykły
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCalendarTrueMode(true)}
-                    className={`rounded-lg px-2 py-1 font-semibold ${
-                      calendarTrueMode
-                        ? "bg-amber-500/20 text-amber-300"
-                        : "text-slate-400"
-                    }`}
-                  >
-                    True (+5R)
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-6 gap-1 text-center text-[10px] font-semibold uppercase text-slate-400 sm:gap-1.5 sm:text-[11px]">
-                {WEEKDAYS.map((w) => (
-                  <div key={w} className="py-1">
-                    {w}
-                  </div>
-                ))}
-                <div className="py-1 text-emerald-300/90">Tydz.</div>
-              </div>
-
-              <div className="mt-1 space-y-1 sm:space-y-1.5">
-                {calendarWeeks.map((wk, wIdx) => (
-                  <div key={wIdx} className="grid grid-cols-6 gap-1 sm:gap-1.5">
-                    {wk.days.map((cell, idx) => {
-                      if (!cell.key || !cell.day) {
-                        return (
-                          <div
-                            key={"empty-" + idx}
-                            className="h-12 rounded-lg border border-transparent sm:h-14"
-                          />
-                        );
-                      }
-                      const isOut = cell.key > todayKey || cell.key < MIN_DATE_KEY;
-                      const isSel = cell.key === selectedDate;
-                      const bgClass =
-                        cell.count === 0
-                          ? "border-slate-800 bg-slate-950/60 text-slate-200"
-                          : cell.rr > 0
-                          ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
-                          : cell.rr < 0
-                          ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
-                          : "border-slate-700 bg-slate-900/70 text-slate-200";
-
-                      return (
-                        <button
-                          type="button"
-                          key={cell.key}
-                          disabled={isOut}
-                          onClick={() => {
-                            setCalendarOpen(false);
-                            loadSession(cell.key!);
-                          }}
+                      }}
+                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10"
+                    >
+                      ←
+                    </button>
+                    <div className="text-center sm:text-left">
+                      <div className="text-xs font-bold text-white sm:text-sm">
+                        {MONTH_NAMES[viewMonth]} {viewYear}
+                      </div>
+                      <div className="text-[10px] text-slate-400 sm:text-[11px]">
+                        Miesiąc:{" "}
+                        <span
                           className={
-                            "flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center transition hover:border-slate-400 sm:h-14 sm:px-1 " +
-                            bgClass +
-                            (isSel ? " ring-2 ring-emerald-400" : "") +
-                            (isOut ? " cursor-not-allowed opacity-30" : "")
+                            monthSummary.rr >= 0
+                              ? "font-bold text-emerald-400"
+                              : "font-bold text-rose-400"
                           }
                         >
-                          <span className="text-[11px] font-bold sm:text-xs">{cell.day}</span>
-                          {cell.count > 0 ? (
-                            <>
-                              <span
-                                className={`text-[9px] font-semibold leading-tight sm:text-[10px] ${
-                                  cell.rr >= 0 ? "text-emerald-300" : "text-rose-300"
-                                }`}
-                              >
-                                {cell.rr >= 0 ? "+" : ""}
-                                {cell.rr.toFixed(1)}R
-                              </span>
-                              <span className="hidden text-[9px] text-slate-300 sm:block">
-                                {cell.wr !== null ? `${cell.wr.toFixed(0)}% WR` : "BE"}
-                              </span>
-                            </>
-                          ) : (
-                            <span className="text-[9px] text-slate-500">—</span>
-                          )}
-                        </button>
-                      );
-                    })}
+                          {monthSummary.rr >= 0 ? "+" : ""}
+                          {monthSummary.rr.toFixed(1)}R
+                        </span>
+                        {monthSummary.wr !== null &&
+                          ` • WR ${monthSummary.wr.toFixed(0)}%`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (viewMonth === 11) {
+                          setViewMonth(0);
+                          setViewYear((y) => y + 1);
+                        } else {
+                          setViewMonth((m) => m + 1);
+                        }
+                      }}
+                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10"
+                    >
+                      →
+                    </button>
+                  </div>
 
-                    <div
-                      className={`flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center sm:h-14 sm:px-1 ${
-                        wk.weekRr > 0
-                          ? "border-emerald-500/30 bg-emerald-950/50 text-emerald-300"
-                          : wk.weekRr < 0
-                          ? "border-rose-500/30 bg-rose-950/50 text-rose-300"
-                          : "border-slate-800 bg-[#071312] text-slate-400"
+                  <div className="grid grid-cols-2 rounded-xl bg-[#070b12] p-0.5 text-[11px] ring-1 ring-white/5">
+                    <button
+                      type="button"
+                      onClick={() => setCalendarTrueMode(false)}
+                      className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+                        !calendarTrueMode
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "text-slate-400"
                       }`}
                     >
-                      <span className="text-[8px] uppercase text-slate-400 sm:text-[9px]">
-                        W{wIdx + 1}
-                      </span>
-                      <span className="text-[10px] font-bold leading-tight sm:text-xs">
-                        {wk.weekRr >= 0 ? "+" : ""}
-                        {wk.weekRr.toFixed(1)}R
-                      </span>
-                      <span className="hidden text-[9px] text-slate-400 sm:block">
-                        {wk.weekWins + wk.weekLosses > 0
-                          ? `${((wk.weekWins / (wk.weekWins + wk.weekLosses)) * 100).toFixed(0)}%`
-                          : "—"}
-                      </span>
+                      Zwykły
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarTrueMode(true)}
+                      className={`rounded-lg px-2.5 py-1.5 font-semibold ${
+                        calendarTrueMode
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      True (+5R)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1 text-center text-[10px] font-semibold uppercase text-slate-400 sm:gap-1.5 sm:text-[11px]">
+                  {WEEKDAYS.map((w) => (
+                    <div key={w} className="py-1">
+                      {w}
+                    </div>
+                  ))}
+                  <div className="py-1 text-emerald-300/90">Tydz.</div>
+                </div>
+
+                <div className="mt-1 space-y-1 sm:space-y-1.5">
+                  {calendarWeeks.map((wk, wIdx) => (
+                    <div key={wIdx} className="grid grid-cols-6 gap-1 sm:gap-1.5">
+                      {wk.days.map((cell, idx) => {
+                        if (!cell.key || !cell.day) {
+                          return (
+                            <div
+                              key={"empty-" + idx}
+                              className="h-12 rounded-lg border border-transparent sm:h-14"
+                            />
+                          );
+                        }
+                        const isOut = cell.key > todayKey || cell.key < MIN_DATE_KEY;
+                        const isSel = cell.key === selectedDate;
+                        const bgClass =
+                          cell.count === 0
+                            ? "border-white/5 bg-[#070b12]/70 text-slate-200"
+                            : cell.rr > 0
+                            ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
+                            : cell.rr < 0
+                            ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
+                            : "border-white/15 bg-white/5 text-slate-200";
+
+                        return (
+                          <button
+                            type="button"
+                            key={cell.key}
+                            disabled={isOut}
+                            onClick={() => {
+                              setCalendarOpen(false);
+                              loadSession(cell.key!);
+                            }}
+                            className={
+                              "flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center transition hover:border-white/30 sm:h-14 sm:px-1 " +
+                              bgClass +
+                              (isSel ? " ring-2 ring-emerald-400" : "") +
+                              (isOut ? " cursor-not-allowed opacity-30" : "")
+                            }
+                          >
+                            <span className="text-[11px] font-bold sm:text-xs">
+                              {cell.day}
+                            </span>
+                            {cell.count > 0 ? (
+                              <>
+                                <span
+                                  className={`text-[9px] font-semibold leading-tight sm:text-[10px] ${
+                                    cell.rr >= 0
+                                      ? "text-emerald-300"
+                                      : "text-rose-300"
+                                  }`}
+                                >
+                                  {cell.rr >= 0 ? "+" : ""}
+                                  {cell.rr.toFixed(1)}R
+                                </span>
+                                <span className="hidden text-[9px] text-slate-300 sm:block">
+                                  {cell.wr !== null
+                                    ? `${cell.wr.toFixed(0)}% WR`
+                                    : "BE"}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="text-[9px] text-slate-600">—</span>
+                            )}
+                          </button>
+                        );
+                      })}
+
+                      <div
+                        className={`flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center sm:h-14 sm:px-1 ${
+                          wk.weekRr > 0
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                            : wk.weekRr < 0
+                            ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                            : "border-white/5 bg-[#070b12] text-slate-400"
+                        }`}
+                      >
+                        <span className="text-[8px] uppercase text-slate-400 sm:text-[9px]">
+                          W{wIdx + 1}
+                        </span>
+                        <span className="text-[10px] font-bold leading-tight sm:text-xs">
+                          {wk.weekRr >= 0 ? "+" : ""}
+                          {wk.weekRr.toFixed(1)}R
+                        </span>
+                        <span className="hidden text-[9px] text-slate-400 sm:block">
+                          {wk.weekWins + wk.weekLosses > 0
+                            ? `${(
+                                (wk.weekWins / (wk.weekWins + wk.weekLosses)) *
+                                100
+                              ).toFixed(0)}%`
+                            : "—"}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {error && (
+              <div className="break-words rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 text-sm text-rose-200">
+                {error}
+              </div>
+            )}
+
+            {loading && !data && (
+              <div className="rounded-2xl border border-white/10 bg-[#0e1420]/90 p-8 text-center text-sm text-slate-400">
+                Sprawdzam źródła, święta i newsy na {selectedDate}...
+              </div>
+            )}
+
+            {data && (
+              <div className="space-y-3.5 sm:space-y-4">
+                {highImpactNews.length > 0 && (
+                  <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                      ⚠️ High Impact News (USD)
+                    </div>
+                    <ul className="mt-2 space-y-1.5 break-words text-sm font-medium text-rose-100">
+                      {highImpactNews.map((item, i) => (
+                        <li key={i}>• {item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <section
+                  className={"rounded-2xl border p-4 sm:p-6 " + verdictStyle.card}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                      Czy dzisiaj tradować? ({data.dateKey})
+                    </span>
+                    <span
+                      className={
+                        "rounded-full px-3 py-1 text-[11px] font-bold tracking-wide " +
+                        verdictStyle.badge
+                      }
+                    >
+                      {verdictStyle.label}
+                    </span>
+                  </div>
+
+                  <h2 className="mt-3 break-words text-xl font-bold text-white sm:text-2xl">
+                    {data.tradeVerdictTitle}
+                  </h2>
+                  <p className="mt-2 break-words text-sm leading-relaxed text-slate-200">
+                    {data.tradeReason}
+                  </p>
+                </section>
+
+                <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
+                  <div className="rounded-2xl border border-white/10 bg-[#0e1420]/90 p-4">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Bank Holiday
+                    </div>
+                    <div
+                      className={
+                        "mt-1 text-base font-bold " +
+                        (data.isBankHoliday ? "text-amber-300" : "text-emerald-400")
+                      }
+                    >
+                      {data.isBankHoliday ? "TAK" : "NIE"}
                     </div>
                   </div>
-                ))}
+
+                  <div className="rounded-2xl border border-white/10 bg-[#0e1420]/90 p-4">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Zamknięcie sesji
+                    </div>
+                    <div className="mt-1 break-words text-sm font-bold text-white sm:text-base">
+                      {data.sessionClosePL}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-white/10 bg-[#0e1420]/90 p-4">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Okno do uniknięcia
+                    </div>
+                    <div className="mt-1 break-words text-sm font-bold text-amber-200 sm:text-base">
+                      {data.avoidWindowPL}
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-white/10 bg-[#0e1420]/90 p-4 sm:p-5">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      Potwierdzone newsy i źródła
+                    </h3>
+                    <span className="break-words text-[11px] text-slate-500">
+                      {data.searchSource ? `${data.searchSource} • ` : ""}
+                      {new Date(data.updatedAt).toLocaleTimeString("pl-PL")}
+                    </span>
+                  </div>
+
+                  {data.majorNews.length > 0 ? (
+                    <ul className="mt-3 space-y-2 text-xs text-amber-100 sm:text-sm">
+                      {data.majorNews.map((item, idx) => (
+                        <li
+                          key={idx}
+                          className="break-words rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2.5"
+                        >
+                          {item}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-3 text-sm text-slate-400">
+                      Brak wydarzeń High Impact USD w tym dniu.
+                    </p>
+                  )}
+                </section>
               </div>
-            </section>
-          )}
+            )}
+          </div>
+        )}
 
-          {error && (
-            <div className="break-words rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-300">
-              {error}
-            </div>
-          )}
-
-          {loading && !data && (
-            <div className="rounded-2xl border border-slate-800 bg-[#0d1320]/80 p-8 text-center text-sm text-slate-400">
-              Sprawdzam źródła, święta i newsy na {selectedDate}...
-            </div>
-          )}
-
-          {data && (
-            <div className="min-w-0 space-y-3.5 sm:space-y-4">
-              {highImpactNews.length > 0 && (
-                <div className="rounded-2xl border border-rose-500/50 bg-rose-500/15 p-4">
-                  <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
-                    ⚠️ High Impact News
-                  </div>
-                  <ul className="mt-1.5 space-y-1 break-words text-sm font-medium text-rose-100">
-                    {highImpactNews.map((item, i) => (
-                      <li key={i}>• {item}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <section className={"rounded-2xl border p-4 sm:p-6 " + verdictStyle.card}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 sm:text-xs">
-                    Czy dzisiaj tradować? ({data.dateKey})
-                  </span>
-                  <span
-                    className={
-                      "rounded-full border px-3 py-1 text-[11px] font-bold tracking-wide sm:text-xs " +
-                      verdictStyle.badge
-                    }
-                  >
-                    {verdictStyle.label}
-                  </span>
-                </div>
-
-                <h2 className="mt-3 break-words text-lg font-bold text-white sm:text-2xl">
-                  {data.tradeVerdictTitle}
-                </h2>
-                <p className="mt-2 break-words text-sm leading-relaxed text-slate-200">
-                  {data.tradeReason}
-                </p>
-              </section>
-
-              <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
-                <div className="min-w-0 rounded-xl border border-slate-800 bg-[#0d1320]/90 p-3.5 sm:p-4">
-                  <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                    Bank Holiday
-                  </div>
-                  <div
-                    className={
-                      "mt-1 break-words text-sm font-bold sm:text-base " +
-                      (data.isBankHoliday ? "text-amber-300" : "text-emerald-400")
-                    }
-                  >
-                    {data.isBankHoliday ? "TAK (wg źródeł)" : "NIE (wg źródeł)"}
-                  </div>
-                </div>
-
-                <div className="min-w-0 rounded-xl border border-slate-800 bg-[#0d1320]/90 p-3.5 sm:p-4">
-                  <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                    Zamknięcie sesji
-                  </div>
-                  <div className="mt-1 break-words text-sm font-bold text-white sm:text-base">
-                    {data.sessionClosePL}
-                  </div>
-                </div>
-
-                <div className="min-w-0 rounded-xl border border-slate-800 bg-[#0d1320]/90 p-3.5 sm:p-4">
-                  <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                    Okno do uniknięcia
-                  </div>
-                  <div className="mt-1 break-words text-sm font-bold text-amber-200 sm:text-base">
-                    {data.avoidWindowPL}
-                  </div>
-                </div>
-              </section>
-
-              <section className="min-w-0 rounded-2xl border border-slate-800 bg-[#0d1320]/90 p-4 sm:p-5">
-                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                    Potwierdzone newsy i źródła
-                  </h3>
-                  <span className="break-words text-[11px] text-slate-500">
-                    {data.searchSource ? `${data.searchSource} • ` : ""}
-                    Zaktualizowano: {new Date(data.updatedAt).toLocaleTimeString("pl-PL")}
-                  </span>
-                </div>
-
-                {data.majorNews.length > 0 ? (
-                  <ul className="mt-3 space-y-2 text-xs text-amber-100 sm:text-sm">
-                    {data.majorNews.map((item, idx) => (
-                      <li
-                        key={idx}
-                        className="break-words rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2"
-                      >
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-3 text-sm text-slate-400">
-                    Brak wydarzeń High Impact USD w tym dniu.
-                  </p>
-                )}
-              </section>
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab !== "session" && (
-        <div className="min-w-0 overflow-x-clip">
-          <JournalSection activeTab={tab} />
-        </div>
-      )}
-    </main>
+        {tab !== "session" && <JournalSection activeTab={tab} />}
+      </main>
+    </div>
   );
 }
