@@ -74,7 +74,7 @@ const NAV_TABS: { id: MainTab; label: string }[] = [
 export default function HomePage() {
   const todayKey = getTodayPL();
   const [tab, setTab] = useState<MainTab>("session");
-  const [data, setData] = useState<SessionData null |>(null);
+  const [data, setData] = useState<SessionData | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [calendarTrueMode, setCalendarTrueMode] = useState<boolean>(false);
@@ -655,7 +655,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {tab !== "session" && <JournalSection activeTab="{tab}"/>}
+      {tab !== "session" && <JournalSection activeTab={tab} />}
     </main>
   );
 }
