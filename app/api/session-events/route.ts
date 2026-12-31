@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
     const prompt = `
 Sprawdź w Google Search FAKTYCZNY harmonogram rynków USA (CME Nasdaq-100 futures / MNQ oraz NYSE/US macro) dla dokładnej daty: ${date}.
 
-Musisz zweryfikować:
+Zweryfikuj:
 1. Czy tego dnia jest US Bank Holiday / święto giełdowe (rynek zamknięty lub skrócona sesja CME equity index futures)?
 2. Czy jest EARLY CLOSE (wcześniejsze zamknięcie, np. 13:00/13:15 ET przed świętem)?
 3. Czy tego dnia jest FOMC Rate Decision / FOMC Minutes, CPI, PPI, NFP lub inny kluczowy release makro USA o 08:30 ET / 10:00 ET / 14:00 ET?
@@ -52,7 +52,7 @@ Musisz zweryfikować:
 ZASADY:
 - Podaj WYŁĄCZNIE fakty potwierdzone w wynikach wyszukiwania dla daty ${date}. Nie zgaduj.
 - Jeśli dla danej kategorii nic nie ma w oficjalnym kalendarzu na ${date}, nie wymyślaj.
-- Zwróć WYŁĄCZNIE poprawny JSON w tym formacie:
+- Zwróć WYŁĄCZNIE poprawny JSON:
 {
   "date": "${date}",
   "marketStatus": "OPEN" | "EARLY_CLOSE" | "CLOSED",
@@ -61,7 +61,7 @@ ZASADY:
     {
       "type": "FOMC" | "CPI" | "PPI" | "NFP" | "BANK_HOLIDAY" | "EARLY_CLOSE" | "OTHER",
       "label": "np. FOMC Rate Decision / Early Close (13:00 ET)",
-      "timeNy": "np. 14:00 NY (opcjonalnie)",
+      "timeNy": "np. 14:00 NY",
       "severity": "BLOCK" | "HIGH" | "MEDIUM",
       "confirmed": true,
       "details": "Krótki potwierdzony konkret po polsku."
