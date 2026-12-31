@@ -1,9 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type } from "@google/genai";
-import Parser from "rss-parser";
 import { Redis } from "@upstash/redis";
-
-const parser = new Parser({ timeout: 3500 });
 
 const redisUrl =
   process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
@@ -15,11 +12,6 @@ const redis =
     ? new Redis({ url: redisUrl, token: redisToken })
     : null;
 
-const RSS_FEEDS = [
-  "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
-  "https://feeds.marketwatch.com/marketwatch/topstories/",
-];
-
 const GEMINI_MODELS = [
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
@@ -27,13 +19,13 @@ const GEMINI_MODELS = [
 ];
 
 const WARSAW_TZ = "Europe/Warsaw";
-const FF_MONTH_SHORT = [
-  "jan", "feb", "mar", "apr", "may", "jun",
-  "jul", "aug", "sep", "oct", "nov", "dec",
+
+const EN_MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 
 type SearchSnippet = {
-  query: string;
   title: string;
   url: string;
   snippet: string;
@@ -58,24 +50,25 @@ type MarketCalendarEntry = {
   defaultVerdict: "YES" | "CAUTION" | "NO";
   defaultTitle: string;
   defaultReason: string;
+  diffHours: number;
+  nyOpenHour: number;
 };
 
-// Twardy kalendarz NYSE / CME Equity Index Futures (MNQ) dla 2026 i 2027
-// Ignorujemy "Bank Holiday" z Forex Factory (często oznacza tylko rynek obligacji, a MNQ handluje).
+// 1. TWARDY KALENDARZ ŚWIĄT I EARLY CLOSE NYSE / CME (MNQ) 2026-2027
 const US_HOLIDAYS_AND_EARLY_CLOSE: Record<
   string,
   { type: "HOLIDAY" | "EARLY_CLOSE"; name: string; closePL?: string }
 > = {
   // 2026
-  "2026-01-01": { type: "HOLIDAY", name: "Nowy Rok (New Year's Day)" },
-  "2026-01-19": { type: "HOLIDAY", name: "Dzień Martina Luthera Kinga Jr. (MLK Day)" },
-  "2026-02-16": { type: "HOLIDAY", name: "Dzień Prezydentów (Presidents' Day)" },
-  "2026-04-03": { type: "HOLIDAY", name: "Wielki Piątek (Good Friday)" },
+  "2026-01-01": { type: "HOLIDAY", name: "New Year's Day (Nowy Rok)" },
+  "2026-01-19": { type: "HOLIDAY", name: "Martin Luther King Jr. Day" },
+  "2026-02-16": { type: "HOLIDAY", name: "Presidents' Day" },
+  "2026-04-03": { type: "HOLIDAY", name: "Good Friday (Wielki Piątek)" },
   "2026-05-25": { type: "HOLIDAY", name: "Memorial Day" },
-  "2026-06-19": { type: "HOLIDAY", name: "Juneteenth National Independence Day" },
-  "2026-07-03": { type: "HOLIDAY", name: "Dzień Niepodległości USA (obchodzony)" },
+  "2026-06-19": { type: "HOLIDAY", name: "Juneteenth" },
+  "2026-07-03": { type: "HOLIDAY", name: "Independence Day (obchodzony)" },
   "2026-09-07": { type: "HOLIDAY", name: "Labor Day" },
-  "2026-11-26": { type: "HOLIDAY", name: "Święto Dziękczynienia (Thanksgiving Day)" },
+  "2026-11-26": { type: "HOLIDAY", name: "Thanksgiving Day" },
   "2026-11-27": {
     type: "EARLY_CLOSE",
     name: "Black Friday (Early Close)",
@@ -83,43 +76,63 @@ const US_HOLIDAYS_AND_EARLY_CLOSE: Record<
   },
   "2026-12-24": {
     type: "EARLY_CLOSE",
-    name: "Wigilia (Christmas Eve Early Close)",
+    name: "Christmas Eve (Early Close)",
     closePL: "19:15 PL (futures MNQ) / 19:00 PL (akcje)",
   },
-  "2026-12-25": { type: "HOLIDAY", name: "Boże Narodzenie (Christmas Day)" },
+  "2026-12-25": { type: "HOLIDAY", name: "Christmas Day (Boże Narodzenie)" },
 
   // 2027
-  "2027-01-01": { type: "HOLIDAY", name: "Nowy Rok (New Year's Day)" },
-  "2027-01-18": { type: "HOLIDAY", name: "Dzień Martina Luthera Kinga Jr. (MLK Day)" },
-  "2027-02-15": { type: "HOLIDAY", name: "Dzień Prezydentów (Presidents' Day)" },
-  "2027-03-26": { type: "HOLIDAY", name: "Wielki Piątek (Good Friday)" },
+  "2027-01-01": { type: "HOLIDAY", name: "New Year's Day (Nowy Rok)" },
+  "2027-01-18": { type: "HOLIDAY", name: "Martin Luther King Jr. Day" },
+  "2027-02-15": { type: "HOLIDAY", name: "Presidents' Day" },
+  "2027-03-26": { type: "HOLIDAY", name: "Good Friday (Wielki Piątek)" },
   "2027-05-31": { type: "HOLIDAY", name: "Memorial Day" },
-  "2027-06-18": { type: "HOLIDAY", name: "Juneteenth National Independence Day (obchodzony)" },
-  "2027-07-05": { type: "HOLIDAY", name: "Dzień Niepodległości USA (obchodzony)" },
+  "2027-06-18": { type: "HOLIDAY", name: "Juneteenth (obchodzony)" },
+  "2027-07-05": { type: "HOLIDAY", name: "Independence Day (obchodzony)" },
   "2027-09-06": { type: "HOLIDAY", name: "Labor Day" },
-  "2027-11-25": { type: "HOLIDAY", name: "Święto Dziękczynienia (Thanksgiving Day)" },
+  "2027-11-25": { type: "HOLIDAY", name: "Thanksgiving Day" },
   "2027-11-26": {
     type: "EARLY_CLOSE",
     name: "Black Friday (Early Close)",
     closePL: "19:15 PL (futures MNQ) / 19:00 PL (akcje)",
   },
-  "2027-12-24": { type: "HOLIDAY", name: "Boże Narodzenie (obchodzony)" },
+  "2027-12-24": { type: "HOLIDAY", name: "Christmas Day (obchodzony)" },
 };
+
+// 2. OFICJALNE DATY DECYZJI FOMC 2026 (drugi dzień posiedzenia, 14:00 ET)
+const FOMC_DATES_2026 = new Set([
+  "2026-01-28",
+  "2026-03-18",
+  "2026-04-29",
+  "2026-06-17",
+  "2026-07-29",
+  "2026-09-16",
+  "2026-10-28",
+  "2026-12-09",
+]);
 
 function isValidDateKey(value: string | null): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
 function getTodayKey() {
-  return new Date().toLocaleDateString("sv-SE", {
-    timeZone: WARSAW_TZ,
-  });
+  return new Date().toLocaleDateString("sv-SE", { timeZone: WARSAW_TZ });
+}
+
+function pad2(n: number) {
+  return n < 10 ? "0" + n : String(n);
 }
 
 function isWeekend(dateKey: string): boolean {
   const [y, m, d] = dateKey.split("-").map(Number);
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   return dow === 0 || dow === 6;
+}
+
+function isFirstFridayOfMonth(dateKey: string): boolean {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return dow === 5 && d >= 1 && d <= 7;
 }
 
 function getTimezoneOffsetHours(dateKey: string): number {
@@ -141,6 +154,11 @@ function getTimezoneOffsetHours(dateKey: string): number {
 }
 
 function getDeterministicCalendar(dateKey: string): MarketCalendarEntry {
+  const diffHours = getTimezoneOffsetHours(dateKey);
+  const nyOpenHour = 9 + diffHours;
+  const nyCloseHour = 16 + diffHours;
+  const cmeCloseHour = 17 + diffHours;
+
   if (isWeekend(dateKey)) {
     return {
       isBankHoliday: true,
@@ -151,6 +169,8 @@ function getDeterministicCalendar(dateKey: string): MarketCalendarEntry {
       defaultVerdict: "NO",
       defaultTitle: "Weekend — rynek zamknięty",
       defaultReason: "W soboty i niedziele kontrakty futures MNQ są zamknięte.",
+      diffHours,
+      nyOpenHour,
     };
   }
 
@@ -160,18 +180,15 @@ function getDeterministicCalendar(dateKey: string): MarketCalendarEntry {
       isBankHoliday: true,
       isEarlyClose: false,
       holidayName: special.name,
-      sessionClosePL: `Zamknięte / skrócona płynność (${special.name})`,
+      sessionClosePL: `Zamknięte / brak pełnej sesji (${special.name})`,
       defaultAvoidWindowPL: "Cała sesja NY (Bank Holiday)",
       defaultVerdict: "NO",
       defaultTitle: `Bank Holiday: ${special.name}`,
-      defaultReason: `Oficjalne święto w USA (${special.name}). Płynność na MNQ jest znikoma — odpuszczamy trading.`,
+      defaultReason: `Oficjalne święto NYSE/CME (${special.name}). Płynność na MNQ jest znikoma — odpuszczamy trading.`,
+      diffHours,
+      nyOpenHour,
     };
   }
-
-  const diffHours = getTimezoneOffsetHours(dateKey);
-  const nyOpenHour = 9 + diffHours;
-  const nyCloseHour = 16 + diffHours;
-  const cmeCloseHour = 17 + diffHours;
 
   if (special?.type === "EARLY_CLOSE") {
     return {
@@ -182,7 +199,9 @@ function getDeterministicCalendar(dateKey: string): MarketCalendarEntry {
       defaultAvoidWindowPL: `Po ${nyCloseHour - 3}:00 PL (early close)`,
       defaultVerdict: "CAUTION",
       defaultTitle: `Skrócona sesja: ${special.name}`,
-      defaultReason: `${special.name}. Giełda kończy wcześniej i po południu płynność szybko spada.`,
+      defaultReason: `${special.name}. Giełda kończy wcześniej, po południu płynność gwałtownie spada.`,
+      diffHours,
+      nyOpenHour,
     };
   }
 
@@ -193,8 +212,37 @@ function getDeterministicCalendar(dateKey: string): MarketCalendarEntry {
     defaultAvoidWindowPL: `${nyOpenHour}:30–${nyOpenHour}:45 PL (otwarcie NY)`,
     defaultVerdict: "YES",
     defaultTitle: "Standardowa sesja NY",
-    defaultReason: `Brak święta giełdowego w USA. Standardowe godziny handlu MNQ (otwarcie sesji NY o ${nyOpenHour}:30 PL).`,
+    defaultReason: `Brak święta giełdowego NYSE/CME. Standardowe godziny handlu MNQ (otwarcie NY o ${nyOpenHour}:30 PL).`,
+    diffHours,
+    nyOpenHour,
   };
+}
+
+function getDeterministicMacroEvents(
+  dateKey: string,
+  diffHours: number
+): { events: string[]; avoidWindowPL: string | null } {
+  const events: string[] = [];
+  let avoidWindowPL: string | null = null;
+
+  // FOMC 14:00 ET -> np. 20:00 PL (albo 19:00 PL przy różnicy 5h)
+  if (FOMC_DATES_2026.has(dateKey)) {
+    const h = 14 + diffHours;
+    events.push(`${pad2(h)}:00 PL [HIGH] FOMC Rate Decision & Statement`);
+    events.push(`${pad2(h)}:30 PL [HIGH] Konferencja prasowa Fed Chair`);
+    avoidWindowPL = `${pad2(h - 1)}:55–${pad2(h + 1)}:00 PL (FOMC)`;
+  }
+
+  // NFP — pierwszy piątek miesiąca, 08:30 ET -> np. 14:30 PL (albo 13:30 PL)
+  if (isFirstFridayOfMonth(dateKey) && !US_HOLIDAYS_AND_EARLY_CLOSE[dateKey]) {
+    const h = 8 + diffHours;
+    events.push(`${pad2(h)}:30 PL [HIGH] Non-Farm Payrolls (NFP) & Unemployment Rate`);
+    if (!avoidWindowPL) {
+      avoidWindowPL = `${pad2(h)}:25–${pad2(h)}:45 PL (NFP)`;
+    }
+  }
+
+  return { events, avoidWindowPL };
 }
 
 function formatToWarsawTime(isoDate: string): string {
@@ -230,7 +278,7 @@ async function getForexFactoryThisWeek(targetKey: string): Promise<string[]> {
         cache: "no-store",
         signal: AbortSignal.timeout(4000),
         headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; NQBiasDashboard/1.0)",
+          "User-Agent": "Mozilla/5.0 (compatible; NQBiasDashboard/2.0)",
         },
       }
     );
@@ -243,14 +291,13 @@ async function getForexFactoryThisWeek(targetKey: string): Promise<string[]> {
         if (!ev || ev.country !== "USD") return false;
         const impact = String(ev.impact || "").toLowerCase();
         if (impact !== "high" && impact !== "medium") return false;
-        // Ignoruj mylące "Bank Holiday" z FF (bierzemy je z twardego kalendarza NYSE/CME)
         if (/bank holiday/i.test(String(ev.title || ""))) return false;
         return isoToWarsawDateKey(ev.date) === targetKey;
       })
       .map((ev) => {
         const timePL = formatToWarsawTime(ev.date);
         const tag = ev.impact === "High" ? "[HIGH]" : "[MED]";
-        return `${timePL ? `${timePL} PL ` : ""}${tag} ${ev.title}${ ev.forecast ? ` (prognoza: ${ev.forecast})` : ""
+        return `${timePL ? `${timePL} PL ` : ""}${tag} ${ev.title}${ ev.forecast ? ` (prog: ${ev.forecast})` : ""
         }`;
       });
   } catch {
@@ -258,64 +305,63 @@ async function getForexFactoryThisWeek(targetKey: string): Promise<string[]> {
   }
 }
 
-function buildFFDayParam(dateKey: string): string {
+function formatReadableEnglishDate(dateKey: string): string {
   const [y, m, d] = dateKey.split("-").map(Number);
-  const mon = FF_MONTH_SHORT[(m || 1) - 1] || "jan";
-  return `${mon}${d}.${y}`;
+  return `${EN_MONTHS[(m || 1) - 1]} ${d}, ${y}`;
 }
 
-async function getForexFactoryDayScrape(targetKey: string): Promise<string[]> {
-  try {
-    const dayParam = buildFFDayParam(targetKey);
-    const res = await fetch(
-      `https://www.forexfactory.com/calendar?day=${dayParam}`,
-      {
-        cache: "no-store",
-        signal: AbortSignal.timeout(4500),
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-          Accept: "text/html,application/xhtml+xml",
-        },
+async function getLangSearchContext(
+  targetKey: string,
+  isHistorical: boolean
+): Promise<SearchSnippet[]> {
+  const apiKey = process.env.LANGSEARCH_API_KEY;
+  if (!apiKey) return [];
+
+  const readableDate = formatReadableEnglishDate(targetKey);
+  const freshness = isHistorical ? "noLimit" : "oneWeek";
+
+  const queries = [
+    `"${readableDate}" US economic calendar CPI PPI PCE NFP FOMC`,
+    `US stock market news "${readableDate}" Nasdaq Fed Powell`,
+  ];
+
+  const results: SearchSnippet[] = [];
+  await Promise.all(
+    queries.map(async (query) => {
+      try {
+        const res = await fetch("https://api.langsearch.com/v1/web-search", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ query, freshness, summary: false, count: 5 }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        const values: any[] = json?.data?.webPages?.value || [];
+        for (const item of values.slice(0, 5)) {
+          results.push({
+            title: String(item?.name || ""),
+            url: String(item?.url || ""),
+            snippet: String(item?.snippet || item?.summary || "").slice(0, 260),
+            datePublished: item?.datePublished ? String(item.datePublished) : undefined,
+          });
+        }
+      } catch {
+        // Ignoruj pojedynczy timeout
       }
-    );
-    if (!res.ok) return [];
-    const html = await res.text();
+    })
+  );
 
-    // Lekkie wyciągnięcie wierszy USD High/Medium impact z tabeli FF (bez ciężkiego parsera DOM)
-    const rows = html.split("calendar__row");
-    const out: string[] = [];
-
-    for (const row of rows) {
-      if (!row.includes("USD")) continue;
-      const isHigh = row.includes("icon--ff-impact-red");
-      const isMed = row.includes("icon--ff-impact-ora");
-      if (!isHigh && !isMed) continue;
-
-      const titleMatch = row.match(/calendar__event-title[^>]*>([^<]+)</);
-      const timeMatch = row.match(/calendar__time[^>]*>([\s\S]*?)<\/td>/);
-      const title = titleMatch?.[1]?.trim() || "";
-      if (!title || /bank holiday/i.test(title)) continue;
-
-      const rawTime = (timeMatch?.[1] || "")
-        .replace(/<[^>]+>/g, "")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      const tag = isHigh ? "[HIGH]" : "[MED]";
-      out.push(`${rawTime ? `${rawTime} (FF) ` : ""}${tag} ${title}`);
-    }
-
-    return Array.from(new Set(out)).slice(0, 12);
-  } catch {
-    return [];
+  const dedup = new Map<string, SearchSnippet>();
+  for (const r of results) {
+    const key = r.url || r.title;
+    if (key && !dedup.has(key)) dedup.set(key, r);
   }
-}
-
-async function getForexFactoryEvents(targetKey: string): Promise<string[]> {
-  const fromJson = await getForexFactoryThisWeek(targetKey);
-  if (fromJson.length > 0) return fromJson;
-  return getForexFactoryDayScrape(targetKey);
+  return Array.from(dedup.values()).slice(0, 8);
 }
 
 function cleanJsonText(raw: string): string {
@@ -327,180 +373,50 @@ function cleanJsonText(raw: string): string {
     .trim();
 }
 
-async function generateWithTimeout(
-  ai: GoogleGenAI,
-  modelName: string,
-  prompt: string,
-  schema: any,
-  timeoutMs = 7000
-): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: modelName,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: schema,
-        },
-      }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`Timeout modelu ${modelName}`)),
-          timeoutMs
-        );
-      }),
-    ]);
-
-    if (!response?.text) {
-      throw new Error(`Model ${modelName} zwrócił pustą odpowiedź.`);
-    }
-    return cleanJsonText(response.text);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 async function generateWithFallback(
   ai: GoogleGenAI,
   prompt: string,
   schema: any
 ): Promise<{ text: string; modelUsed: string } | null> {
   for (const modelName of GEMINI_MODELS) {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const text = await generateWithTimeout(ai, modelName, prompt, schema, 7000);
-      return { text, modelUsed: modelName };
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: schema,
+          },
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timeout")), 7500);
+        }),
+      ]);
+      if (response?.text) {
+        return { text: cleanJsonText(response.text), modelUsed: modelName };
+      }
     } catch {
       // Kolejny model
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   return null;
-}
-
-async function searchLangSearchQuery(
-  apiKey: string,
-  query: string,
-  freshness: "oneDay" | "oneWeek" | "noLimit" = "oneWeek"
-): Promise<SearchSnippet[]> {
-  try {
-    const res = await fetch("[https://api.langsearch.com/v1/web-search](https://api.langsearch.com/v1/web-search)", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        query,
-        freshness,
-        summary: false,
-        count: 6,
-      }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(4000),
-    });
-
-    if (!res.ok) return [];
-    const json = await res.json();
-    const values: any[] = json?.data?.webPages?.value || [];
-
-    return values.slice(0, 6).map((item) => ({
-      query,
-      title: String(item?.name || ""),
-      url: String(item?.url || ""),
-      snippet: String(item?.snippet || item?.summary || "").slice(0, 280),
-      datePublished: item?.datePublished ? String(item.datePublished) : undefined,
-    }));
-  } catch {
-    return [];
-  }
-}
-
-async function getLangSearchContext(
-  targetKey: string,
-  isHistorical: boolean
-): Promise<{ results: SearchSnippet[]; used: boolean }> {
-  const apiKey = process.env.LANGSEARCH_API_KEY;
-  if (!apiKey) return { results: [], used: false };
-
-  const freshness: "oneDay" | "oneWeek" | "noLimit" = isHistorical
-    ? "noLimit"
-    : "oneWeek";
-
-  const [ffSearchRes, macroRes] = await Promise.all([
-    searchLangSearchQuery(
-      apiKey,
-      `site:forexfactory.com USD CPI PPI NFP PCE FOMC ${targetKey}`,
-      freshness
-    ),
-    searchLangSearchQuery(
-      apiKey,
-      `US economic calendar CPI PPI NFP PCE FOMC Fed ${targetKey}`,
-      freshness
-    ),
-  ]);
-
-  const dedup = new Map<string, SearchSnippet>();
-  for (const r of [...ffSearchRes, ...macroRes]) {
-    const key = r.url || `${r.title}:${r.snippet.slice(0, 40)}`;
-    if (!dedup.has(key)) dedup.set(key, r);
-  }
-
-  const results = Array.from(dedup.values()).slice(0, 10);
-  return { results, used: results.length > 0 };
-}
-
-async function getHeadlines() {
-  const headlines: string[] = [];
-  await Promise.all(
-    RSS_FEEDS.map(async (url) => {
-      try {
-        const res = await fetch(url, {
-          cache: "no-store",
-          signal: AbortSignal.timeout(3000),
-        });
-        if (!res.ok) return;
-        const xml = await res.text();
-        const feed = await parser.parseString(xml);
-        for (const item of (feed.items || []).slice(0, 5)) {
-          if (item.title) headlines.push(item.title);
-        }
-      } catch {
-        // Ignoruj niedostępny feed
-      }
-    })
-  );
-  return headlines.slice(0, 10);
 }
 
 export async function GET(req: NextRequest) {
   try {
     const mode = req.nextUrl.searchParams.get("mode");
     const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
-    const isCron = req.nextUrl.searchParams.get("cron") === "1";
-
-    if (isCron) {
-      const cronSecret = process.env.CRON_SECRET;
-      if (cronSecret) {
-        const auth = req.headers.get("authorization");
-        if (auth !== `Bearer ${cronSecret}`) {
-          return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-        }
-      }
-    }
 
     if (mode === "clear") {
       if (!redis) {
-        return NextResponse.json(
-          { error: "Brak połączenia z Redis." },
-          { status: 500 }
-        );
+        return NextResponse.json({ error: "Brak Redis." }, { status: 500 });
       }
-      const dates = ((await redis.smembers("mnq_session_dates")) ||
-        []) as string[];
-      for (const d of dates) {
-        await redis.del("mnq_session:" + d);
-      }
+      const dates = ((await redis.smembers("mnq_session_dates")) || []) as string[];
+      for (const d of dates) await redis.del("mnq_session:" + d);
       await redis.del("mnq_session_dates");
       return NextResponse.json({ cleared: true, deleted: dates.length });
     }
@@ -520,16 +436,18 @@ export async function GET(req: NextRequest) {
 
     if (redis && !forceRefresh) {
       const cached: any = await redis.get(cacheKey);
-      if (cached && cached.sessionClosePL && cached.avoidWindowPL) {
+      if (cached && cached.sessionClosePL && cached.avoidWindowPL && cached.v === 2) {
         return NextResponse.json({ ...cached, cached: true });
       }
     }
 
-    // 1. Twardy kalendarz NYSE / CME (ignoruje błędne "Bank Holiday" z FF)
+    // 1. Twarda baza NYSE / CME
     const cal = getDeterministicCalendar(targetKey);
+    const detMacro = getDeterministicMacroEvents(targetKey, cal.diffHours);
 
     if (cal.isBankHoliday && !cal.isEarlyClose) {
-      const holidayPayload = {
+      const payload = {
+        v: 2,
         dateKey: targetKey,
         updatedAt: new Date().toISOString(),
         modelUsed: "deterministic-calendar",
@@ -544,107 +462,75 @@ export async function GET(req: NextRequest) {
         majorNews: cal.holidayName ? [cal.holidayName] : [],
       };
       if (redis) {
-        await redis.set(
-          cacheKey,
-          holidayPayload,
-          isHistorical ? undefined : { ex: 21600 }
-        );
+        await redis.set(cacheKey, payload, isHistorical ? undefined : { ex: 21600 });
         await redis.sadd("mnq_session_dates", targetKey);
       }
-      return NextResponse.json({ ...holidayPayload, cached: false });
+      return NextResponse.json({ ...payload, cached: false });
     }
 
-    // 2. Równolegle: Forex Factory (JSON / scrape) + LangSearch + RSS
-    const [ffEvents, langSearch, headlines] = await Promise.all([
-      getForexFactoryEvents(targetKey),
+    // 2. Zbieramy źródła równolegle (FF JSON dla tego tygodnia + LangSearch z pełną datą EN)
+    const [ffEvents, searchSnippets] = await Promise.all([
+      getForexFactoryThisWeek(targetKey),
       getLangSearchContext(targetKey, isHistorical),
-      !isHistorical ? getHeadlines() : Promise.resolve([]),
     ]);
 
-    const sourceParts = ["Kalendarz CME"];
-    if (ffEvents.length > 0) sourceParts.push("Forex Factory");
-    if (langSearch.used) sourceParts.push("LangSearch");
-    if (headlines.length > 0) sourceParts.push("RSS");
-    const searchSource = sourceParts.join(" + ");
+    const combinedEvents = Array.from(new Set([...detMacro.events, ...ffEvents]));
+    const sources = ["NYSE/CME"];
+    if (detMacro.events.length > 0) sources.push("FOMC/NFP");
+    if (ffEvents.length > 0) sources.push("Forex Factory");
+    if (searchSnippets.length > 0) sources.push("LangSearch");
+    const searchSource = sources.join(" + ");
 
-    const rawText = [
-      ...ffEvents,
-      ...langSearch.results.map((r) => `${r.title} ${r.snippet}`),
-      ...headlines,
-    ].join(" ");
-    const hasHighImpact =
-      /\b(CPI|PPI|FOMC|NFP|PCE|PAYROLLS|POWELL|RATE DECISION|INTEREST RATE|NON-FARM)\b/i.test(
-        rawText
-      );
+    const baseAvoid = detMacro.avoidWindowPL || cal.defaultAvoidWindowPL;
+    const hasHigh = combinedEvents.some((e) => e.includes("[HIGH]"));
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      const fallback = {
+      const payload = {
+        v: 2,
         dateKey: targetKey,
         updatedAt: new Date().toISOString(),
-        modelUsed: "calendar+sources",
+        modelUsed: "no-gemini-fallback",
         searchSource,
         verified: true,
-        shouldTrade: hasHighImpact ? "CAUTION" : cal.defaultVerdict,
-        tradeVerdictTitle: hasHighImpact
-          ? "Uwaga na dane makro"
-          : cal.defaultTitle,
+        shouldTrade: hasHigh || cal.isEarlyClose ? "CAUTION" : cal.defaultVerdict,
+        tradeVerdictTitle: hasHigh ? "Uwaga na dane makro High Impact" : cal.defaultTitle,
         tradeReason: cal.defaultReason,
         isBankHoliday: cal.isBankHoliday,
         sessionClosePL: cal.sessionClosePL,
-        avoidWindowPL: cal.defaultAvoidWindowPL,
+        avoidWindowPL: baseAvoid,
         majorNews:
-          ffEvents.length > 0
-            ? ffEvents
-            : langSearch.results.slice(0, 5).map((r) => r.title),
+          combinedEvents.length > 0
+            ? combinedEvents
+            : searchSnippets.slice(0, 4).map((s) => s.title),
       };
-      return NextResponse.json({ ...fallback, cached: false });
+      return NextResponse.json({ ...payload, cached: false });
     }
 
     const ai = new GoogleGenAI({ apiKey });
-
-    const ffText = ffEvents.length
-      ? ffEvents.map((e) => `- ${e}`).join("\n")
-      : "- Brak wpisów bezpośrednio z Forex Factory";
-
-    const searchText = langSearch.results.length
-      ? langSearch.results
-          .map(
-            (r, idx) =>
-              `[${idx + 1}] ${r.title}${r.datePublished ? ` (${r.datePublished})` : ""}\nOpis: ${r.snippet}`
-          )
-          .join("\n\n")
-      : "- Brak dodatkowych wyników z LangSearch";
-
     const prompt = [
       "Jesteś asystentem tradera kontraktów futures MNQ (Micro E-mini Nasdaq 100).",
-      `Data sesji: ${targetKey} (${isHistorical ? "DANE HISTORYCZNE" : "DANE BIEŻĄCE"}).`,
-      "Twarde dane kalendarzowe NYSE/CME (święta weryfikujemy TYLKO z nich — ignoruj 'Bank Holiday' z Forex Factory):",
+      `Data sesji: ${targetKey} (${formatReadableEnglishDate(targetKey)}) [${isHistorical ? "HISTORIA" : "DZISIAJ"}].`,
+      "",
+      "Twarde dane sesji (NIE zmieniaj święta ani zamknięcia sesji):",
+      `- Bank Holiday NYSE/CME: ${cal.isBankHoliday ? `TAK (${cal.holidayName})` : "NIE"}`,
       `- Zamknięcie sesji: ${cal.sessionClosePL}`,
-      `- Domyślne okno do uniknięcia: ${cal.defaultAvoidWindowPL}`,
-      `- Status święta NYSE/CME: ${cal.isBankHoliday ? `TAK (${cal.holidayName})` : "NIE"}`,
+      `- Domyślne okno do uniknięcia: ${baseAvoid}`,
       "",
-      "Wydarzenia USD z Forex Factory (High/Medium impact):",
-      ffText,
+      "Potwierdzone wydarzenia makro (FOMC/NFP/Forex Factory):",
+      combinedEvents.length ? combinedEvents.map((e) => `- ${e}`).join("\n") : "- Brak",
       "",
-      "Wyniki LangSearch (w tym site:forexfactory.com):",
-      searchText,
+      "Wyniki LangSearch dla tej daty:",
+      searchSnippets.length
+        ? searchSnippets.map((s, i) => `[${i + 1}] ${s.title}\n${s.snippet}`).join("\n\n")
+        : "- Brak",
       "",
-      "Nagłówki RSS:",
-      headlines.length ? headlines.map((h) => "- " + h).join("\n") : "- Brak RSS",
-      "",
-      "Zasady odpowiedzi:",
-      "1. Wypisz w majorNews wszystkie realne wydarzenia makro / newsy USD dla tego dnia (FOMC, CPI, PPI, NFP, PCE, Powell, ISM, JOLTS itp.). Nie wrzucaj tam 'Bank Holiday' z FF.",
-      "2. W avoidWindowPL podaj konkretne okno czasu PL wokół najważniejszego odczytu makro (np. '14:25–14:45 PL (CPI)' albo '19:55–20:30 PL (FOMC)').",
-      `3. Jeśli tego dnia nie ma konkretnej godziny odczytu makro, wpisz dokładnie: "${cal.defaultAvoidWindowPL}".`,
-      "4. Nigdy nie pisz 'brak potwierdzenia' ani 'nie wiem'.",
-      "",
-      "Zwróć JSON wyłącznie po polsku:",
-      '1. shouldTrade: "YES" | "CAUTION" | "NO".',
-      "2. tradeVerdictTitle: krótki nagłówek 2-6 słów.",
-      "3. tradeReason: 1-2 zdania konkretnej oceny warunków na sesję.",
-      "4. avoidWindowPL: konkretne okno godzinowe PL.",
-      "5. majorNews: tablica krótkich, konkretnych newsów/odczytów z tego dnia.",
+      "Zwróć JSON po polsku:",
+      '1. shouldTrade: "YES" | "CAUTION" | "NO" (jeśli jest HIGH impact makro typu CPI/PPI/NFP/PCE/FOMC -> CAUTION).',
+      "2. tradeVerdictTitle: krótki tytuł 2-6 słów.",
+      "3. tradeReason: 1-2 konkretne zdania dla tradera MNQ.",
+      `4. avoidWindowPL: konkretne okno godzinowe PL (np. '14:25–14:45 PL (CPI)' albo '19:55–20:30 PL (FOMC)'). Jeśli brak konkretnej godziny odczytu -> wpisz dokładnie "${baseAvoid}".`,
+      "5. majorNews: lista realnych wydarzeń makro USD i najważniejszych newsów z tej daty (ignoruj 'Bank Holiday' z FF).",
     ].join("\n");
 
     const schema = {
@@ -656,70 +542,63 @@ export async function GET(req: NextRequest) {
         avoidWindowPL: { type: Type.STRING },
         majorNews: { type: Type.ARRAY, items: { type: Type.STRING } },
       },
-      required: [
-        "shouldTrade",
-        "tradeVerdictTitle",
-        "tradeReason",
-        "avoidWindowPL",
-        "majorNews",
-      ],
+      required: ["shouldTrade", "tradeVerdictTitle", "tradeReason", "avoidWindowPL", "majorNews"],
     };
 
     const aiResult = await generateWithFallback(ai, prompt, schema);
-
     if (!aiResult) {
-      const fallback = {
+      const payload = {
+        v: 2,
         dateKey: targetKey,
         updatedAt: new Date().toISOString(),
-        modelUsed: "calendar-fallback",
+        modelUsed: "gemini-timeout-fallback",
         searchSource,
         verified: true,
-        shouldTrade: hasHighImpact ? "CAUTION" : cal.defaultVerdict,
-        tradeVerdictTitle: hasHighImpact
-          ? "Uwaga na dane makro"
-          : cal.defaultTitle,
+        shouldTrade: hasHigh || cal.isEarlyClose ? "CAUTION" : cal.defaultVerdict,
+        tradeVerdictTitle: hasHigh ? "Uwaga na dane makro High Impact" : cal.defaultTitle,
         tradeReason: cal.defaultReason,
         isBankHoliday: cal.isBankHoliday,
         sessionClosePL: cal.sessionClosePL,
-        avoidWindowPL: cal.defaultAvoidWindowPL,
+        avoidWindowPL: baseAvoid,
         majorNews:
-          ffEvents.length > 0
-            ? ffEvents
-            : langSearch.results.slice(0, 5).map((r) => r.title),
+          combinedEvents.length > 0
+            ? combinedEvents
+            : searchSnippets.slice(0, 4).map((s) => s.title),
       };
-      return NextResponse.json({ ...fallback, cached: false });
+      return NextResponse.json({ ...payload, cached: false });
     }
 
     const parsed = JSON.parse(aiResult.text);
+    const finalNews = Array.from(
+      new Set([
+        ...combinedEvents,
+        ...(Array.isArray(parsed.majorNews) ? parsed.majorNews : []),
+      ])
+    ).slice(0, 10);
+
     const payload = {
+      v: 2,
       dateKey: targetKey,
       updatedAt: new Date().toISOString(),
       modelUsed: aiResult.modelUsed,
       searchSource,
       verified: true,
       shouldTrade:
-        cal.isEarlyClose && parsed.shouldTrade === "YES"
-          ? "CAUTION"
+        hasHigh || cal.isEarlyClose
+          ? parsed.shouldTrade === "NO"
+            ? "NO"
+            : "CAUTION"
           : parsed.shouldTrade,
       tradeVerdictTitle: parsed.tradeVerdictTitle || cal.defaultTitle,
       tradeReason: parsed.tradeReason || cal.defaultReason,
       isBankHoliday: cal.isBankHoliday,
       sessionClosePL: cal.sessionClosePL,
-      avoidWindowPL: parsed.avoidWindowPL || cal.defaultAvoidWindowPL,
-      majorNews:
-        Array.isArray(parsed.majorNews) && parsed.majorNews.length > 0
-          ? parsed.majorNews
-          : ffEvents.length > 0
-          ? ffEvents
-          : langSearch.results.slice(0, 4).map((r) => r.title),
+      avoidWindowPL: parsed.avoidWindowPL || baseAvoid,
+      majorNews: finalNews,
     };
 
     if (redis) {
-      await redis.set(
-        cacheKey,
-        payload,
-        isHistorical ? undefined : { ex: 21600 }
-      );
+      await redis.set(cacheKey, payload, isHistorical ? undefined : { ex: 21600 });
       await redis.sadd("mnq_session_dates", targetKey);
     }
 
