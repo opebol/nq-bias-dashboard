@@ -20,11 +20,10 @@ const RSS_FEEDS = [
   "https://feeds.marketwatch.com/marketwatch/topstories/",
 ];
 
-const DEFAULT_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemini-3.6-flash",
-  "gemini-3.8-flash",
+const GEMINI_MODELS = [
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
 ];
 
 const WARSAW_TZ = "Europe/Warsaw";
@@ -61,7 +60,7 @@ async function generateWithTimeout(
   modelName: string,
   prompt: string,
   schema: any,
-  timeoutMs = 7500
+  timeoutMs = 7000
 ): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -96,16 +95,9 @@ async function generateWithFallback(
   prompt: string,
   schema: any
 ): Promise<{ text: string; modelUsed: string } | null> {
-  for (const [index, modelName] of DEFAULT_MODELS.entries()) {
-    const timeoutMs = index < 2 ? 7500 : 8500;
+  for (const modelName of GEMINI_MODELS) {
     try {
-      const text = await generateWithTimeout(
-        ai,
-        modelName,
-        prompt,
-        schema,
-        timeoutMs
-      );
+      const text = await generateWithTimeout(ai, modelName, prompt, schema, 7000);
       return { text, modelUsed: modelName };
     } catch {
       // Kolejny model
@@ -213,6 +205,7 @@ async function getHeadlines() {
 
 function buildFallbackPayload(
   targetKey: string,
+  isHistorical: boolean,
   langSearch: { results: SearchSnippet[]; used: boolean },
   headlines: string[]
 ) {
@@ -229,26 +222,37 @@ function buildFallbackPayload(
     dateKey: targetKey,
     updatedAt: new Date().toISOString(),
     modelUsed: "fallback-no-ai",
-    searchSource: langSearch.used ? "LangSearch (bez AI)" : "Brak potwierdzonych wyników",
+    searchSource: langSearch.used
+      ? "LangSearch (bez AI)"
+      : isHistorical
+      ? "Brak archiwalnych źródeł"
+      : "Brak potwierdzonych wyników",
     verified: langSearch.used,
-    shouldTrade: (hasHolidayMention ? "NO" : hasEarlyCloseMention || hasMacroMention ? "CAUTION" : "YES") as
-      | "YES"
-      | "CAUTION"
-      | "NO",
-    tradeVerdictTitle: langSearch.used
+    shouldTrade: (hasHolidayMention
+      ? "NO"
+      : hasEarlyCloseMention || hasMacroMention
+      ? "CAUTION"
+      : "YES") as "YES" | "CAUTION" | "NO",
+    tradeVerdictTitle: isHistorical
+      ? "Brak zarchiwizowanego wpisu"
+      : langSearch.used
       ? "Wstępny wynik z wyszukiwania"
       : "Brak potwierdzenia w źródłach",
-    tradeReason: langSearch.used
-      ? "Gemini nie odpowiedziało na czas — wynik opiera się wyłącznie na surowych snippetach z LangSearch. Zweryfikuj godziny CME przed wejściem."
-      : "Brak potwierdzonych wyników z LangSearch i odpowiedzi AI. Nie zakładam święta ani early close z pamięci.",
+    tradeReason: isHistorical
+      ? "Ten dzień nie był wcześniej zapisany w Redis, a wyszukiwarka nie zwróciła potwierdzonych źródeł archiwalnych."
+      : langSearch.used
+      ? "Gemini nie odpowiedziało na czas — wynik opiera się wyłącznie na snippetach z LangSearch."
+      : "Brak potwierdzonych wyników z LangSearch i odpowiedzi AI. Nie zgaduję świąt ani godzin z pamięci.",
     isBankHoliday: hasHolidayMention,
     sessionClosePL: hasEarlyCloseMention
-      ? "Wzmianka o early close w wynikach — sprawdź CME"
-      : "Brak potwierdzenia zmiany (standardowo 23:00 PL)",
+      ? "Wzmianka o early close — sprawdź CME"
+      : "Brak potwierdzenia (standardowo 23:00 PL)",
     avoidWindowPL: hasMacroMention
       ? "Sprawdź godziny publikacji makro w źródłach"
       : "Brak potwierdzonego okna",
-    majorNews: langSearch.results.slice(0, 4).map((r) => `${r.title} (${r.datePublished || targetKey})`),
+    majorNews: langSearch.results
+      .slice(0, 4)
+      .map((r) => `${r.title} (${r.datePublished || targetKey})`),
   };
 }
 
@@ -321,7 +325,7 @@ export async function GET(req: NextRequest) {
 
     const prompt = [
       "Jesteś asystentem tradera kontraktów futures MNQ (Micro E-mini Nasdaq 100).",
-      `Zweryfikuj warunki sesji na dzień: ${targetKey} (${isHistorical ? "DANE HISTORYCZNE" : "DANE BIEŻĄCE / PRZYSZŁE"}).`,
+      `Zweryfikuj warunki sesji na dzień: ${targetKey} (${isHistorical ? "DANE HISTORYCZNE" : "DANE BIEŻĄCE"}).`,
       "KRYTYCZNA ZASADA: NIE używaj żadnych własnych list świąt, early close ani kalendarzy makro z pamięci.",
       "Każde twierdzenie o święcie, skróconym zamknięciu (early close) lub publikacji makro (FOMC/CPI/PPI/NFP) musi wynikać z poniższych wyników wyszukiwania/RSS.",
       "Jeśli w wynikach brak potwierdzenia — napisz wprost, że brak potwierdzenia w źródłach, i nie zmyślaj godzin.",
@@ -367,7 +371,7 @@ export async function GET(req: NextRequest) {
     const aiResult = await generateWithFallback(ai, prompt, schema);
 
     if (!aiResult) {
-      const fallback = buildFallbackPayload(targetKey, langSearch, headlines);
+      const fallback = buildFallbackPayload(targetKey, isHistorical, langSearch, headlines);
       return NextResponse.json({ ...fallback, cached: false });
     }
 
