@@ -14,7 +14,7 @@
   }
 
   body {
-    background: #040c0c;
+    background: #070b12;
     color: #e2e8f0;
   }
 
@@ -31,6 +31,13 @@
     textarea {
       font-size: 0.75rem;
     }
+  }
+
+  input[type="date"] {
+    min-width: 0;
+    max-width: 100%;
+    -webkit-appearance: none;
+    appearance: none;
   }
 }
 
