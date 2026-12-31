@@ -145,6 +145,33 @@ function compareTradesDesc(a: TradeEntry, b: TradeEntry, indexA: number, indexB:
   return indexB - indexA;
 }
 
+function capDailyTrades(list: TradeEntry[], enabled: boolean): TradeEntry[] {
+  if (!enabled) return list;
+  const byDay = new Map<string, TradeEntry[]>();
+  for (const t of list) {
+    const key = `${t.year}-${t.month}-${t.day || "0"}`;
+    const arr = byDay.get(key) || [];
+    arr.push(t);
+    byDay.set(key, arr);
+  }
+  const result: TradeEntry[] = [];
+  for (const [, dayTrades] of byDay.entries()) {
+    const sum = dayTrades.reduce((s, t) => s + (Number(t.rr) || 0), 0);
+    if (sum <= 5) {
+      result.push(...dayTrades);
+    } else {
+      const factor = 5 / sum;
+      result.push(
+        ...dayTrades.map((t) => ({
+          ...t,
+          rr: Number(((Number(t.rr) || 0) * factor).toFixed(2)),
+        }))
+      );
+    }
+  }
+  return result;
+}
+
 function buildAccountAlert(profit: number, maxDailyProfit: number, consLimit: number): string {
   if (profit <= 0) return "OK";
   const ratio = (maxDailyProfit / profit) * 100;
@@ -204,14 +231,14 @@ function normalizeSetupPlaybookItem(item: string | SetupPlaybookItem): SetupPlay
       setup: "MNQ",
       action: "Korekta",
       rationale: item,
-      invalidation: "Brak potwierdzenia struktury na sesji NY.",
+      invalidation: "Brak — oceń na wykresie wg własnych reguł",
     };
   }
   return {
     setup: (item.setup || "MNQ").toUpperCase(),
     action: item.action || "Dostosuj",
     rationale: item.rationale || "",
-    invalidation: item.invalidation || "",
+    invalidation: item.invalidation || "Brak — oceń na wykresie wg własnych reguł",
   };
 }
 
@@ -304,6 +331,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const [dashYear, setDashYear] = useState<"ALL" | 2026 | 2027>("ALL");
+  const [trueMode, setTrueMode] = useState<boolean>(false);
   const [payoutYear, setPayoutYear] = useState<2026 | 2027>(2026);
 
   // Trade form
@@ -463,13 +491,17 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   }, [state?.setups, trades]);
 
   const filteredTrades = useMemo(() => {
-    if (dashYear === "ALL") return trades;
-    return trades.filter((t) => Number(t.year) === dashYear);
-  }, [trades, dashYear]);
+    const base =
+      dashYear === "ALL"
+        ? trades
+        : trades.filter((t) => Number(t.year) === dashYear);
+    return capDailyTrades(base, trueMode);
+  }, [trades, dashYear, trueMode]);
 
   const weekR = useMemo(() => {
     const { start, end } = getCurrentWeekRange();
-    return trades.reduce((sum, t) => {
+    const cappedAll = capDailyTrades(trades, trueMode);
+    return cappedAll.reduce((sum, t) => {
       const mIdx = monthIndex(t.month);
       const dayNum = parseDayNumber(t.day);
       if (!dayNum) return sum;
@@ -479,7 +511,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       }
       return sum;
     }, 0);
-  }, [trades]);
+  }, [trades, trueMode]);
 
   const stats = useMemo(() => {
     const total = filteredTrades.length;
@@ -942,7 +974,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       "",
       "Setup Playbook:",
       ...normalizedPlaybook.map(
-        (s) => `- ${s.setup}: ${s.action} (${s.rationale}; Invalidacja: ${s.invalidation})`
+        (s) => `- ${s.setup}: ${s.action} (${s.rationale}; Ocena: ${s.invalidation})`
       ),
       "",
       "Next Session Rules:",
@@ -983,12 +1015,35 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           <div className={CARD}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-base font-bold text-white sm:text-lg">Trading Dashboard</h2>
+                <h2 className="text-base font-bold text-white sm:text-lg">
+                  {trueMode ? "True Dashboard (+5R/dzień)" : "Trading Dashboard"}
+                </h2>
                 <p className="text-[11px] text-slate-400 sm:text-xs">
                   Overall Performance • Krzywa kapitału (R) • Setupy • Monthly Summary
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setTrueMode(false)}
+                    className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                      !trueMode ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    Zwykły
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrueMode(true)}
+                    className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                      trueMode ? "bg-amber-500/20 text-amber-300" : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    True (+5R)
+                  </button>
+                </div>
+
                 <div className="inline-flex rounded-xl border border-emerald-500/15 bg-[#040c0c] p-0.5 text-[11px]">
                   <button type="button" onClick={exportJson} className="rounded-lg px-2.5 py-1.5 text-slate-300 hover:text-white">
                     Eksport
@@ -1038,7 +1093,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           <section className={CARD}>
             <div className="mb-3 flex items-center justify-between gap-2">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
-                Krzywa Kapitału (Skumulowane R)
+                Krzywa Kapitału (Skumulowane R) {trueMode ? "• Cap +5R/dzień" : ""}
               </h3>
               <span className="text-[11px] text-slate-400">
                 Max DD: <strong className="text-rose-400">-{fmt(stats.maxDrawdownR, 1)} R</strong>
@@ -1376,7 +1431,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           </section>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            {/* B. Account Types CRUD */}
             <section className={CARD}>
               <div className="mb-3">
                 <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">B. Account Types</div>
@@ -1460,7 +1514,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               </div>
             </section>
 
-            {/* C. Accounts CRUD + Consistency bar */}
             <section className={CARD}>
               <div className="mb-3">
                 <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">C. Accounts</div>
@@ -1562,7 +1615,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             </section>
           </div>
 
-          {/* PAYOUTS CRUD */}
           <section className={CARD}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1707,7 +1759,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             <div>
               <h2 className="text-base font-bold text-white sm:text-lg">AI Analiza Błędów i Notatek</h2>
               <p className="text-[11px] text-slate-400 sm:text-xs">
-                Wyłącznie Gemini • Diagnoza R, setupów ICT/SMC i reguł na sesję NY.
+                Wyłącznie Gemini • Wzorce z notatek, serii W/L i RR (bez zmyślania inwalidacji setupów).
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1812,7 +1864,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
               </div>
 
               <div className="space-y-2.5">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Setup Playbook</h3>
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Setupy (wg danych)</h3>
                 <div className="grid gap-3 md:grid-cols-3">
                   {normalizedPlaybook.map((s, i) => (
                     <div key={`${s.setup}-${i}`} className={`${SUBCARD} flex flex-col justify-between border-amber-500/20`}>
@@ -1824,7 +1876,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                         <p className="mt-2.5 text-xs leading-relaxed text-slate-200">{s.rationale}</p>
                       </div>
                       <div className="mt-3 border-t border-emerald-500/10 pt-2 text-[11px] text-slate-400">
-                        <strong className="text-slate-200">Invalidacja:</strong> {s.invalidation}
+                        <strong className="text-slate-200">Uwaga:</strong> {s.invalidation}
                       </div>
                     </div>
                   ))}
