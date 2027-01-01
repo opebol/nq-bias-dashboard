@@ -154,6 +154,12 @@ function rrToOutcome(rr: number): TradeOutcome {
   return "BE";
 }
 
+function getTodayKeyPL(): string {
+  return new Date().toLocaleDateString("sv-SE", {
+    timeZone: "Europe/Warsaw",
+  });
+}
+
 function normalizeMonth(month: string): string {
   const idx = MONTHS.findIndex((m) => m.toLowerCase() === String(month || "").trim().toLowerCase());
   return idx >= 0 ? MONTHS[idx] : "January";
@@ -174,23 +180,50 @@ function noTradeKey(year: number, month: string): string {
   return `${year}-${normalizeMonth(month)}`;
 }
 
+function daysInMonthUtc(year: number, monthIdx: number): number {
+  return new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+}
+
+function isWeekdayDate(year: number, monthIdx: number, day: number): boolean {
+  const maxD = daysInMonthUtc(year, monthIdx);
+  if (day < 1 || day > maxD) return false;
+  const dow = new Date(Date.UTC(year, monthIdx, day)).getUTCDay();
+  return dow !== 0 && dow !== 6;
+}
+
+function getCutoffDayForMonth(year: number, monthIdx: number, todayKey: string): number {
+  const [curYear, curMonth1Based, curDay] = todayKey.split("-").map(Number);
+  const maxInMonth = daysInMonthUtc(year, monthIdx);
+
+  if (year > curYear) return 0;
+  if (year === curYear) {
+    if (monthIdx + 1 > curMonth1Based) return 0;
+    if (monthIdx + 1 === curMonth1Based) return Math.min(curDay, maxInMonth);
+  }
+  return maxInMonth;
+}
+
 function normalizeNoTradeMap(raw: unknown): Record<string, string[]> {
   if (!raw || typeof raw !== "object") return {};
   const out: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const match = k.match(/^(\d{4})[-_\s]([A-Za-z]+)$/);
-    const key = match ? `${Number(match[1])}-${normalizeMonth(match[2])}` : k;
-    const list = Array.isArray(v)
-      ? Array.from(
-          new Set(
-            v
-              .map((d) => parseDayNumber(String(d)))
-              .filter((n) => n >= 1 && n <= 31)
-              .map((n) => String(n))
-          )
-        ).sort((a, b) => Number(a) - Number(b))
-      : [];
-    if (list.length > 0) out[key] = list;
+    if (!match || !Array.isArray(v)) continue;
+    const year = Number(match[1]);
+    const month = normalizeMonth(match[2]);
+    const mIdx = monthIndex(month);
+    const list = Array.from(
+      new Set(
+        v
+          .map((d) => parseDayNumber(String(d)))
+          .filter((n) => isWeekdayDate(year, mIdx, n))
+      )
+    )
+      .sort((a, b) => a - b)
+      .map(String);
+    if (list.length > 0) {
+      out[`${year}-${month}`] = list;
+    }
   }
   return out;
 }
@@ -213,49 +246,6 @@ function writeLocalNoTradeMap(map: Record<string, string[]>) {
   } catch {
     // ignore storage quota errors
   }
-}
-
-function mergeNoTradeMaps(
-  primary: Record<string, string[]>,
-  fallback: Record<string, string[]>
-): Record<string, string[]> {
-  const keys = new Set([...Object.keys(fallback), ...Object.keys(primary)]);
-  const merged: Record<string, string[]> = {};
-  for (const key of keys) {
-    const p = primary[key] || [];
-    const f = fallback[key] || [];
-    const combined = Array.from(new Set([...p, ...f]))
-      .map((d) => parseDayNumber(d))
-      .filter((n) => n >= 1 && n <= 31)
-      .sort((a, b) => a - b)
-      .map((n) => String(n));
-    if (combined.length > 0) merged[key] = combined;
-  }
-  return merged;
-}
-
-function daysInMonth(year: number, monthIdx: number): number {
-  return new Date(year, monthIdx + 1, 0).getDate();
-}
-
-function isWeekdayDate(year: number, monthIdx: number, day: number): boolean {
-  const maxD = daysInMonth(year, monthIdx);
-  if (day < 1 || day > maxD) return false;
-  const dow = new Date(year, monthIdx, day).getDay();
-  return dow !== 0 && dow !== 6;
-}
-
-function getCutoffDayForMonth(year: number, monthIdx: number, now = new Date()): number {
-  const curYear = now.getFullYear();
-  const curMonth = now.getMonth();
-  const curDay = now.getDate();
-
-  if (year > curYear) return 0;
-  if (year === curYear) {
-    if (monthIdx > curMonth) return 0;
-    if (monthIdx === curMonth) return curDay;
-  }
-  return daysInMonth(year, monthIdx);
 }
 
 function compareTradesDesc(a: TradeEntry, b: TradeEntry, indexA: number, indexB: number): number {
@@ -469,9 +459,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   });
 
   const [pAccountId, setPAccountId] = useState("");
-  const [pDate, setPDate] = useState(
-    new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" })
-  );
+  const [pDate, setPDate] = useState(getTodayKeyPL());
   const [pGross, setPGross] = useState("");
   const [pSplit, setPSplit] = useState("90");
   const [pRate, setPRate] = useState("4.00");
@@ -518,18 +506,13 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd ładowania danych.");
 
+      // Serwer (Redis) jest źródłem prawdy — nawet jeśli noTradeDays jest puste {}
       const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
-      const localNoTrade = readLocalNoTradeMap();
-      const effectiveNoTrade =
-        Object.keys(serverNoTrade).length > 0
-          ? serverNoTrade
-          : localNoTrade;
-
-      writeLocalNoTradeMap(effectiveNoTrade);
+      writeLocalNoTradeMap(serverNoTrade);
 
       const normalized: JournalState = {
         ...json,
-        noTradeDays: effectiveNoTrade,
+        noTradeDays: serverNoTrade,
       };
       setState(normalized);
 
@@ -545,6 +528,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         if (matchedType) setPSplit(String(matchedType.profitSplitPct));
       }
     } catch (e: unknown) {
+      // Fallback do localStorage tylko przy błędzie sieciowym
+      const localNoTrade = readLocalNoTradeMap();
+      setState((prev) => (prev ? { ...prev, noTradeDays: localNoTrade } : prev));
       setErr(e instanceof Error ? e.message : "Nie udało się połączyć z API.");
     } finally {
       setLoading(false);
@@ -571,25 +557,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       if (!res.ok) throw new Error(json.error || "Błąd zapisu.");
 
       const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
-      const sentKeys = Object.keys(normalizedNext.noTradeDays || {});
-      const apiStrippedNoTrade = sentKeys.length > 0 && Object.keys(serverNoTrade).length === 0;
-
-      const mergedNoTrade = apiStrippedNoTrade
-        ? normalizedNext.noTradeDays
-        : mergeNoTradeMaps(serverNoTrade, {});
-
-      writeLocalNoTradeMap(mergedNoTrade || {});
+      writeLocalNoTradeMap(serverNoTrade);
 
       setState({
         ...json,
-        noTradeDays: mergedNoTrade,
+        noTradeDays: serverNoTrade,
       });
 
-      if (apiStrippedNoTrade) {
-        setErr(
-          "No-trade zapisane lokalnie (i liczone w statystykach), ale /api/journal nie zwróciło noTradeDays — dodaj noTradeDays do route.ts."
-        );
-      } else if (toast) {
+      if (toast) {
         setMsg(toast);
         setTimeout(() => setMsg(null), 2200);
       }
@@ -613,11 +588,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd przywracania seeda.");
       const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
-      const effectiveNoTrade =
-        Object.keys(serverNoTrade).length > 0 ? serverNoTrade : readLocalNoTradeMap();
+      writeLocalNoTradeMap(serverNoTrade);
       setState({
         ...json,
-        noTradeDays: effectiveNoTrade,
+        noTradeDays: serverNoTrade,
       });
       setMsg("Przywrócono trade'y z journalSeed.ts");
       setTimeout(() => setMsg(null), 2500);
@@ -704,8 +678,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       dashYear === "ALL"
         ? trades
         : trades.filter((t) => Number(t.year) === dashYear);
-
-    const now = new Date();
+    const todayKey = getTodayKeyPL();
 
     const monthRows = MONTHS.map((m, mIdx) => {
       const mt = filteredTrades.filter((t) => normalizeMonth(t.month) === m);
@@ -719,31 +692,30 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       let zeroTradeDaysCount = 0;
 
       for (const y of yearsToCount) {
-        const cutoffDay = getCutoffDayForMonth(y, mIdx, now);
-        const allExcluded = new Set(
-          (noTradeDays[noTradeKey(y, m)] || [])
-            .map((d) => parseDayNumber(d))
-            .filter((n) => n > 0 && isWeekdayDate(y, mIdx, n))
+        const excludedAll = new Set(
+          (noTradeDays[noTradeKey(y, m)] || []).map((d) => Number(d))
         );
-        noTradeTotalCount += allExcluded.size;
-
-        if (cutoffDay <= 0) continue;
-
-        const excludedElapsed = new Set(
-          Array.from(allExcluded).filter((n) => n <= cutoffDay)
-        );
-        noTradeElapsedCount += excludedElapsed.size;
-
         const tradedDaysSet = new Set(
           sourceTrades
             .filter((t) => Number(t.year) === y && normalizeMonth(t.month) === m)
             .map((t) => parseDayNumber(t.day))
-            .filter((n) => n > 0 && n <= cutoffDay)
+            .filter((n) => n > 0)
         );
+
+        const hasActivityInMonth = tradedDaysSet.size > 0 || excludedAll.size > 0;
+        const cutoffDay = getCutoffDayForMonth(y, mIdx, todayKey);
+
+        noTradeTotalCount += excludedAll.size;
+        if (cutoffDay <= 0) continue;
 
         for (let d = 1; d <= cutoffDay; d++) {
           if (!isWeekdayDate(y, mIdx, d)) continue;
-          if (excludedElapsed.has(d)) continue;
+          if (excludedAll.has(d)) {
+            noTradeElapsedCount += 1;
+            continue;
+          }
+          // 0-Trade Days liczymy wyłącznie w miesiącach, które mają jakiekolwiek dane (trade lub no-trade)
+          if (!hasActivityInMonth) continue;
           if (!tradedDaysSet.has(d)) {
             zeroTradeDaysCount += 1;
           }
