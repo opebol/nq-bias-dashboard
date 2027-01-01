@@ -680,18 +680,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         : trades.filter((t) => Number(t.year) === dashYear);
     const todayKey = getTodayKeyPL();
 
-    const monthRows = MONTHS.map((m, mIdx) => {
-      const mt = filteredTrades.filter((t) => normalizeMonth(t.month) === m);
-      const mw = mt.filter((t) => t.outcome === "WIN").length;
-      const ml = mt.filter((t) => t.outcome === "LOSS").length;
-      const mbe = mt.filter((t) => t.outcome === "BE").length;
-      const mr = mt.reduce((s, t) => s + (Number(t.rr) || 0), 0);
+    const monthRows = yearsToCount.flatMap((y) =>
+      MONTHS.map((m, mIdx) => {
+        const mt = filteredTrades.filter(
+          (t) => Number(t.year) === y && normalizeMonth(t.month) === m
+        );
+        const mw = mt.filter((t) => t.outcome === "WIN").length;
+        const ml = mt.filter((t) => t.outcome === "LOSS").length;
+        const mbe = mt.filter((t) => t.outcome === "BE").length;
+        const mr = mt.reduce((s, t) => s + (Number(t.rr) || 0), 0);
 
-      let noTradeElapsedCount = 0;
-      let noTradeTotalCount = 0;
-      let zeroTradeDaysCount = 0;
-
-      for (const y of yearsToCount) {
         const excludedAll = new Set(
           (noTradeDays[noTradeKey(y, m)] || []).map((d) => Number(d))
         );
@@ -705,41 +703,49 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         const hasActivityInMonth = tradedDaysSet.size > 0 || excludedAll.size > 0;
         const cutoffDay = getCutoffDayForMonth(y, mIdx, todayKey);
 
-        noTradeTotalCount += excludedAll.size;
-        if (cutoffDay <= 0) continue;
+        let noTradeElapsedCount = 0;
+        let zeroTradeDaysCount = 0;
 
-        for (let d = 1; d <= cutoffDay; d++) {
-          if (!isWeekdayDate(y, mIdx, d)) continue;
-          if (excludedAll.has(d)) {
-            noTradeElapsedCount += 1;
-            continue;
-          }
-          // 0-Trade Days liczymy wyłącznie w miesiącach, które mają jakiekolwiek dane (trade lub no-trade)
-          if (!hasActivityInMonth) continue;
-          if (!tradedDaysSet.has(d)) {
-            zeroTradeDaysCount += 1;
+        if (cutoffDay > 0) {
+          for (let d = 1; d <= cutoffDay; d++) {
+            if (!isWeekdayDate(y, mIdx, d)) continue;
+            if (excludedAll.has(d)) {
+              noTradeElapsedCount += 1;
+              continue;
+            }
+            if (!hasActivityInMonth) continue;
+            if (!tradedDaysSet.has(d)) {
+              zeroTradeDaysCount += 1;
+            }
           }
         }
-      }
 
-      return {
-        month: m, trades: mt.length, wins: mw, losses: ml, be: mbe,
-        wr: mw + ml > 0 ? (mw / (mw + ml)) * 100 : 0,
-        totalR: mr, avgR: mt.length > 0 ? mr / mt.length : 0,
-        noTradeDays: noTradeElapsedCount,
-        noTradeTotalDays: noTradeTotalCount,
-        zeroTradeDays: zeroTradeDaysCount,
-      };
-    });
+        return {
+          key: `${y}-${m}`,
+          year: y,
+          month: m,
+          label: `${m} ${y}`,
+          trades: mt.length,
+          wins: mw,
+          losses: ml,
+          be: mbe,
+          wr: mw + ml > 0 ? (mw / (mw + ml)) * 100 : 0,
+          totalR: mr,
+          avgR: mt.length > 0 ? mr / mt.length : 0,
+          noTradeDays: noTradeElapsedCount,
+          zeroTradeDays: zeroTradeDaysCount,
+          hasActivity: mt.length > 0 || noTradeElapsedCount > 0 || zeroTradeDaysCount > 0,
+        };
+      })
+    );
 
     const totalZeroTradeDays = monthRows.reduce((s, m) => s + m.zeroTradeDays, 0);
     const totalNoTradeDays = monthRows.reduce((s, m) => s + m.noTradeDays, 0);
-    const totalNoTradePlanned = monthRows.reduce((s, m) => s + m.noTradeTotalDays, 0);
 
     return {
       total, wins, losses, be, totalR, pureWinRate, avgWinR, profitFactor,
       maxDrawdownR, maxWinStreak, maxLossStreak, eqPoints,
-      totalZeroTradeDays, totalNoTradeDays, totalNoTradePlanned,
+      totalZeroTradeDays, totalNoTradeDays,
       setupRows: Array.from(setupMap.values()).sort((a, b) => b.r - a.r),
       monthRows,
     };
@@ -1454,19 +1460,19 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 Monthly Summary ({dashYear === "ALL" ? "Wszystkie lata" : dashYear})
               </h3>
               <span className="text-[11px] text-slate-400">
-                0-Trade: <strong className="text-slate-200">{stats.totalZeroTradeDays}</strong> • No-Trade: <strong className="text-amber-300">{stats.totalNoTradeDays}</strong> (plan: {stats.totalNoTradePlanned})
+                0-Trade: <strong className="text-slate-200">{stats.totalZeroTradeDays}</strong> • No-Trade: <strong className="text-amber-300">{stats.totalNoTradeDays}</strong>
               </span>
             </div>
 
             <div className="space-y-2 md:hidden">
               {stats.monthRows
-                .filter((m) => m.trades > 0 || m.noTradeTotalDays > 0 || m.zeroTradeDays > 0)
+                .filter((m) => m.hasActivity)
                 .map((m) => (
-                  <div key={m.month} className={`${SUBCARD} flex items-center justify-between gap-2`}>
+                  <div key={m.key} className={`${SUBCARD} flex items-center justify-between gap-2`}>
                     <div>
-                      <div className="text-xs font-bold text-white">{m.month}</div>
+                      <div className="text-xs font-bold text-white">{m.label}</div>
                       <div className="text-[11px] text-slate-400">
-                        {m.trades} tr • {m.wins}W/{m.losses}L/{m.be}BE • 0-Tr {m.zeroTradeDays} • No-Tr {m.noTradeDays}/{m.noTradeTotalDays}
+                        {m.trades} tr • {m.wins}W/{m.losses}L/{m.be}BE • 0-Tr {m.zeroTradeDays} • No-Tr {m.noTradeDays}
                       </div>
                     </div>
                     <div className="text-right">
@@ -1477,7 +1483,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     </div>
                   </div>
                 ))}
-              {stats.monthRows.every((m) => m.trades === 0 && m.noTradeTotalDays === 0 && m.zeroTradeDays === 0) && (
+              {stats.monthRows.every((m) => !m.hasActivity) && (
                 <div className="text-xs text-slate-500">Brak danych w tym okresie.</div>
               )}
             </div>
@@ -1499,24 +1505,27 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {stats.monthRows.map((m) => (
-                    <tr key={m.month} className={m.trades === 0 && m.noTradeTotalDays === 0 && m.zeroTradeDays === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
-                      <td className="py-2 font-medium">{m.month}</td>
-                      <td className="py-2 text-right">{m.trades}</td>
-                      <td className="py-2 text-right text-emerald-400/90">{m.wins}</td>
-                      <td className="py-2 text-right text-rose-400/90">{m.losses}</td>
-                      <td className="py-2 text-right">{m.be}</td>
-                      <td className="py-2 text-right text-slate-300">{m.zeroTradeDays}</td>
-                      <td className="py-2 text-right text-amber-300/90">
-                        {m.noTradeDays}{m.noTradeTotalDays !== m.noTradeDays ? `/${m.noTradeTotalDays}` : ""}
-                      </td>
-                      <td className="py-2 text-right">{m.trades ? `${fmt(m.wr, 1)}%` : "-"}</td>
-                      <td className={`py-2 text-right font-semibold ${m.totalR > 0 ? "text-emerald-400" : m.totalR < 0 ? "text-rose-400" : ""}`}>
-                        {m.trades ? `${m.totalR >= 0 ? "+" : ""}${fmt(m.totalR, 1)} R` : "-"}
-                      </td>
-                      <td className="py-2 text-right">{m.trades ? fmt(m.avgR, 2) : "-"}</td>
-                    </tr>
-                  ))}
+                  {stats.monthRows
+                    .filter((m) => dashYear !== "ALL" || m.hasActivity)
+                    .map((m) => (
+                      <tr
+                        key={m.key}
+                        className={!m.hasActivity ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}
+                      >
+                        <td className="py-2 font-medium">{m.label}</td>
+                        <td className="py-2 text-right">{m.trades}</td>
+                        <td className="py-2 text-right text-emerald-400/90">{m.wins}</td>
+                        <td className="py-2 text-right text-rose-400/90">{m.losses}</td>
+                        <td className="py-2 text-right">{m.be}</td>
+                        <td className="py-2 text-right text-slate-300">{m.zeroTradeDays}</td>
+                        <td className="py-2 text-right text-amber-300/90">{m.noTradeDays}</td>
+                        <td className="py-2 text-right">{m.trades ? `${fmt(m.wr, 1)}%` : "-"}</td>
+                        <td className={`py-2 text-right font-semibold ${m.totalR > 0 ? "text-emerald-400" : m.totalR < 0 ? "text-rose-400" : ""}`}>
+                          {m.trades ? `${m.totalR >= 0 ? "+" : ""}${fmt(m.totalR, 1)} R` : "-"}
+                        </td>
+                        <td className="py-2 text-right">{m.trades ? fmt(m.avgR, 2) : "-"}</td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
