@@ -4,6 +4,8 @@ import { Redis } from "@upstash/redis";
 
 export const maxDuration = 25;
 
+const CACHE_VERSION = "v2";
+
 const redisUrl =
   process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "";
 const redisToken =
@@ -14,7 +16,6 @@ const redis =
     ? new Redis({ url: redisUrl, token: redisToken })
     : null;
 
-// Aktualne modele Gemini (bez wycofanych 2.5 Pro/Flash oraz 2.0 Flash)
 const GEMINI_MODELS = [
   "gemini-3.8-flash",
   "gemini-3.6-flash",
@@ -40,6 +41,13 @@ type SearchSnippet = {
   snippet: string;
 };
 
+type HolidayInfo = {
+  isHoliday: boolean;
+  name?: string;
+  fullClose: boolean; // true = rynek zamknięty (np. New Year's Day, Christmas)
+  earlyCloseNote?: string;
+};
+
 function isValidDateKey(value: string | null): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
@@ -48,10 +56,139 @@ function getTodayKey(): string {
   return new Date().toLocaleDateString("sv-SE", { timeZone: WARSAW_TZ });
 }
 
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function toDateKeyUTC(year: number, month1Based: number, day: number): string {
+  return `${year}-${pad2(month1Based)}-${pad2(day)}`;
+}
+
 function isWeekend(dateKey: string): boolean {
   const [y, m, d] = dateKey.split("-").map(Number);
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   return dow === 0 || dow === 6;
+}
+
+function nthWeekdayOfMonthUTC(
+  year: number,
+  month1Based: number,
+  weekday0Sun: number,
+  n: number
+): string {
+  const firstDow = new Date(Date.UTC(year, month1Based - 1, 1)).getUTCDay();
+  const day = 1 + ((weekday0Sun - firstDow + 7) % 7) + (n - 1) * 7;
+  return toDateKeyUTC(year, month1Based, day);
+}
+
+function lastWeekdayOfMonthUTC(
+  year: number,
+  month1Based: number,
+  weekday0Sun: number
+): string {
+  const lastDay = new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+  const lastDow = new Date(Date.UTC(year, month1Based - 1, lastDay)).getUTCDay();
+  const day = lastDay - ((lastDow - weekday0Sun + 7) % 7);
+  return toDateKeyUTC(year, month1Based, day);
+}
+
+// Algorytm Wielkanocy (Anonymous Gregorian) -> zwraca Good Friday (piątek przed Wielkanocą)
+function getGoodFridayKey(year: number): string {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+
+  const easter = new Date(Date.UTC(year, month - 1, day));
+  const goodFriday = new Date(easter.getTime() - 2 * 86400 * 1000);
+  return toDateKeyUTC(
+    goodFriday.getUTCFullYear(),
+    goodFriday.getUTCMonth() + 1,
+    goodFriday.getUTCDate()
+  );
+}
+
+function observedFixedHoliday(
+  year: number,
+  month1Based: number,
+  day: number
+): string {
+  const dt = new Date(Date.UTC(year, month1Based - 1, day));
+  const dow = dt.getUTCDay();
+  if (dow === 6) {
+    const obs = new Date(dt.getTime() - 86400 * 1000);
+    return toDateKeyUTC(obs.getUTCFullYear(), obs.getUTCMonth() + 1, obs.getUTCDate());
+  }
+  if (dow === 0) {
+    const obs = new Date(dt.getTime() + 86400 * 1000);
+    return toDateKeyUTC(obs.getUTCFullYear(), obs.getUTCMonth() + 1, obs.getUTCDate());
+  }
+  return toDateKeyUTC(year, month1Based, day);
+}
+
+// Deterministyczny kalendarz głównych świąt US / CME / NYSE (z uwzględnieniem dni obserwowanych)
+function getUsMarketHoliday(dateKey: string): HolidayInfo {
+  const year = Number(dateKey.slice(0, 4));
+  if (!Number.isFinite(year)) {
+    return { isHoliday: false, fullClose: false };
+  }
+
+  const fullClosures = new Map<string, string>([
+    [toDateKeyUTC(year, 1, 1), "New Year's Day"],
+    [observedFixedHoliday(year, 1, 1), "New Year's Day (Observed)"],
+    [nthWeekdayOfMonthUTC(year, 1, 1, 3), "Martin Luther King Jr. Day"],
+    [nthWeekdayOfMonthUTC(year, 2, 1, 3), "Washington's Birthday / Presidents' Day"],
+    [getGoodFridayKey(year), "Good Friday"],
+    [lastWeekdayOfMonthUTC(year, 5, 1), "Memorial Day"],
+    [toDateKeyUTC(year, 6, 19), "Juneteenth National Independence Day"],
+    [observedFixedHoliday(year, 6, 19), "Juneteenth (Observed)"],
+    [toDateKeyUTC(year, 7, 4), "Independence Day"],
+    [observedFixedHoliday(year, 7, 4), "Independence Day (Observed)"],
+    [nthWeekdayOfMonthUTC(year, 9, 1, 1), "Labor Day"],
+    [nthWeekdayOfMonthUTC(year, 11, 4, 4), "Thanksgiving Day"],
+    [toDateKeyUTC(year, 12, 25), "Christmas Day"],
+    [observedFixedHoliday(year, 12, 25), "Christmas Day (Observed)"],
+  ]);
+
+  const exactName = fullClosures.get(dateKey);
+  if (exactName) {
+    return {
+      isHoliday: true,
+      name: exactName,
+      fullClose: true,
+    };
+  }
+
+  // Dzień po Święcie Dziękczynienia (często skrócone godziny na CME)
+  const thanksgiving = new Date(
+    `${nthWeekdayOfMonthUTC(year, 11, 4, 4)}T00:00:00Z`
+  );
+  const dayAfterThanksgiving = new Date(thanksgiving.getTime() + 86400 * 1000);
+  const blackFridayKey = toDateKeyUTC(
+    dayAfterThanksgiving.getUTCFullYear(),
+    dayAfterThanksgiving.getUTCMonth() + 1,
+    dayAfterThanksgiving.getUTCDate()
+  );
+  if (dateKey === blackFridayKey) {
+    return {
+      isHoliday: true,
+      name: "Day after Thanksgiving (Early Close)",
+      fullClose: false,
+      earlyCloseNote: "Możliwe skrócone godziny CME / brak pełnego NYSE",
+    };
+  }
+
+  return { isHoliday: false, fullClose: false };
 }
 
 function getPlNyOffsetHours(dateKey: string): number {
@@ -205,10 +342,16 @@ function mergeHighImpactEvents(
 }
 
 async function checkCmeHolidayViaLangSearch(
-  dateKey: string
+  dateKey: string,
+  holidayName?: string
 ): Promise<SearchSnippet[]> {
   const apiKey = process.env.LANGSEARCH_API_KEY;
   if (!apiKey) return [];
+
+  const year = dateKey.slice(0, 4);
+  const query = holidayName
+    ? `CME Group equity index futures holiday schedule ${year} ${holidayName}`
+    : `CME NYSE futures holiday early close ${dateKey}`;
 
   try {
     const res = await fetch("https://api.langsearch.com/v1/web-search", {
@@ -218,7 +361,7 @@ async function checkCmeHolidayViaLangSearch(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        query: `site:cmegroup.com OR site:nyse.com "holiday" OR "early close" equity index futures ${dateKey}`,
+        query,
         freshness: "noLimit",
         summary: false,
         count: 4,
@@ -243,8 +386,12 @@ async function checkCmeHolidayViaLangSearch(
 
 function buildAvoidWindowFromEvents(
   events: MacroEvent[],
-  nyOpenHour: number
+  nyOpenHour: number,
+  holiday: HolidayInfo
 ): string {
+  if (holiday.isHoliday && holiday.fullClose) {
+    return `Cała sesja (${holiday.name || "Bank Holiday"})`;
+  }
   if (events.length === 0) {
     return `${nyOpenHour}:30–${nyOpenHour}:45 PL (otwarcie NY)`;
   }
@@ -342,9 +489,21 @@ export async function GET(req: NextRequest) {
       }
       const dates = ((await redis.smembers("mnq_session_dates")) ||
         []) as string[];
-      for (const d of dates) await redis.del("mnq_session:" + d);
+      for (const d of dates) {
+        await redis.del(`mnq_session:${d}`);
+        await redis.del(`mnq_session:${CACHE_VERSION}:${d}`);
+      }
       await redis.del("mnq_session_dates");
       return NextResponse.json({ cleared: true, deleted: dates.length });
+    }
+
+    if (mode === "settle") {
+      return NextResponse.json({
+        ok: true,
+        mode: "settle",
+        dateKey: getTodayKey(),
+        updatedAt: new Date().toISOString(),
+      });
     }
 
     const requestedDate = req.nextUrl.searchParams.get("date");
@@ -358,7 +517,7 @@ export async function GET(req: NextRequest) {
     const todayKey = getTodayKey();
     const targetKey = requestedDate || todayKey;
     const isHistorical = targetKey < todayKey;
-    const cacheKey = "mnq_session:" + targetKey;
+    const cacheKey = `mnq_session:${CACHE_VERSION}:${targetKey}`;
 
     if (redis && !forceRefresh) {
       try {
@@ -389,18 +548,24 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const holiday = getUsMarketHoliday(targetKey);
     const diffHours = getPlNyOffsetHours(targetKey);
     const nyOpenHour = 9 + diffHours;
     const nyCloseHour = 16 + diffHours;
     const cmeCloseHour = 17 + diffHours;
-    const defaultClosePL = `${nyCloseHour}:00 PL (NY) / ${cmeCloseHour}:00 PL (CME MNQ)`;
 
-    // Dla dat historycznych pomijamy powolny LangSearch CME (i tak jest niezmienne),
-    // żeby nie blokować przeglądania kalendarza.
+    const defaultClosePL = holiday.isHoliday
+      ? holiday.fullClose
+        ? `Rynek zamknięty (${holiday.name})`
+        : `${holiday.earlyCloseNote || "Skrócona sesja"} (${cmeCloseHour}:00 PL)`
+      : `${nyCloseHour}:00 PL (NY) / ${cmeCloseHour}:00 PL (CME MNQ)`;
+
     const [tvRes, ffRes, cmeRes] = await Promise.allSettled([
       getTradingViewHighImpactUSD(targetKey),
       isHistorical ? Promise.resolve([]) : getForexFactoryThisWeekUSD(targetKey),
-      isHistorical ? Promise.resolve([]) : checkCmeHolidayViaLangSearch(targetKey),
+      isHistorical || !holiday.isHoliday
+        ? Promise.resolve([])
+        : checkCmeHolidayViaLangSearch(targetKey, holiday.name),
     ]);
 
     const tvEvents = tvRes.status === "fulfilled" ? tvRes.value : [];
@@ -411,23 +576,24 @@ export async function GET(req: NextRequest) {
     const majorNews = highImpactEvents.map(formatEventLine);
     const computedAvoidWindow = buildAvoidWindowFromEvents(
       highImpactEvents,
-      nyOpenHour
+      nyOpenHour,
+      holiday
     );
 
     const sources: string[] = [];
+    if (holiday.isHoliday) sources.push(`US/CME Calendar (${holiday.name})`);
     if (tvEvents.length > 0) sources.push("TradingView Calendar (US High)");
     if (ffEvents.length > 0) sources.push("Forex Factory (USD High)");
-    if (cmeSnippets.length > 0) sources.push("CME/NYSE Search");
+    if (cmeSnippets.length > 0) sources.push("CME Search");
     const searchSource = sources.length
       ? sources.join(" + ")
       : isHistorical
       ? "TradingView Archive (brak High Impact USD)"
       : "TradingView/CME (brak High Impact USD)";
 
-    // Dla dat historycznych składamy odpowiedź od razu bez czekania na Gemini
     const apiKey = process.env.GEMINI_API_KEY;
     let parsed: any = null;
-    let modelUsed = "direct-api";
+    let modelUsed = holiday.isHoliday ? "us-holiday-calendar" : "direct-api";
 
     if (!isHistorical && apiKey) {
       const ai = new GoogleGenAI({ apiKey });
@@ -438,19 +604,23 @@ export async function GET(req: NextRequest) {
                 `[${i + 1}] ${s.title}\nURL: ${s.url}\nOpis: ${s.snippet}`
             )
             .join("\n\n")
-        : "- Brak wzmianek o święcie lub skróconej sesji na CME/NYSE.";
+        : "- Brak dodatkowych komunikatów CME.";
 
       const prompt = [
         "Jesteś asystentem tradera kontraktów futures MNQ (Nasdaq 100).",
         `Data sesji: ${targetKey} (BIEŻĄCA).`,
-        "Nie używaj żadnej listy świąt z pamięci. Opieraj się wyłącznie na poniższych danych.",
+        `Status święta US/CME/NYSE (deterministyczny): ${
+          holiday.isHoliday
+            ? `TAK — ${holiday.name} (fullClose=${holiday.fullClose})`
+            : "NIE"
+        }.`,
         "",
         "Potwierdzone wydarzenia USD HIGH IMPACT:",
         majorNews.length
           ? majorNews.map((n) => `- ${n}`).join("\n")
           : "- Brak High Impact USD w tym dniu.",
         "",
-        "Wyniki CME / NYSE:",
+        "Wyniki CME:",
         cmeText,
         "",
         `Standardowe zamknięcie sesji: ${defaultClosePL}`,
@@ -458,24 +628,21 @@ export async function GET(req: NextRequest) {
         "",
         "Zwróć JSON wyłącznie po polsku:",
         '1. shouldTrade: "NO" | "CAUTION" | "YES".',
-        "2. isBankHoliday: boolean.",
-        `3. sessionClosePL: string (domyślnie "${defaultClosePL}").`,
-        "4. tradeVerdictTitle: krótki nagłówek 2-6 słów.",
-        "5. tradeReason: 1-2 zdania podsumowania dla tradera MNQ.",
+        `2. sessionClosePL: string (domyślnie "${defaultClosePL}").`,
+        "3. tradeVerdictTitle: krótki nagłówek 2-6 słów.",
+        "4. tradeReason: 1-2 zdania podsumowania dla tradera MNQ.",
       ].join("\n");
 
       const schema = {
         type: Type.OBJECT,
         properties: {
           shouldTrade: { type: Type.STRING, enum: ["YES", "CAUTION", "NO"] },
-          isBankHoliday: { type: Type.BOOLEAN },
           sessionClosePL: { type: Type.STRING },
           tradeVerdictTitle: { type: Type.STRING },
           tradeReason: { type: Type.STRING },
         },
         required: [
           "shouldTrade",
-          "isBankHoliday",
           "sessionClosePL",
           "tradeVerdictTitle",
           "tradeReason",
@@ -493,33 +660,46 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const fallbackShouldTrade: "YES" | "CAUTION" | "NO" = holiday.isHoliday
+      ? holiday.fullClose
+        ? "NO"
+        : "CAUTION"
+      : highImpactEvents.length > 0
+      ? "CAUTION"
+      : "YES";
+
     const payload = {
       dateKey: targetKey,
       updatedAt: new Date().toISOString(),
       modelUsed: isHistorical ? "tradingview-history" : modelUsed,
       searchSource,
       verified: true,
-      shouldTrade:
-        parsed?.shouldTrade ||
-        (highImpactEvents.length > 0 ? "CAUTION" : "YES"),
-      tradeVerdictTitle:
-        parsed?.tradeVerdictTitle ||
-        (highImpactEvents.length > 0
-          ? `${highImpactEvents.length}x High Impact USD`
-          : isHistorical
-          ? "Archiwum (brak High Impact USD)"
-          : "Standardowa sesja NY"),
-      tradeReason:
-        parsed?.tradeReason ||
-        (highImpactEvents.length > 0
-          ? `Wykryto ${highImpactEvents.length} wydarzeń High Impact dla USD.`
-          : `Brak wydarzeń High Impact dla USD. Standardowa sesja MNQ (otwarcie ${nyOpenHour}:30 PL).`),
-      isBankHoliday: Boolean(parsed?.isBankHoliday),
-      sessionClosePL: parsed?.sessionClosePL || defaultClosePL,
-      avoidWindowPL:
-        parsed?.isBankHoliday && parsed?.shouldTrade === "NO"
-          ? "Cała sesja (Bank Holiday)"
-          : computedAvoidWindow,
+      shouldTrade: holiday.fullClose
+        ? "NO"
+        : (parsed?.shouldTrade as "YES" | "CAUTION" | "NO") || fallbackShouldTrade,
+      tradeVerdictTitle: holiday.fullClose
+        ? `${holiday.name} — rynek zamknięty`
+        : parsed?.tradeVerdictTitle ||
+          (holiday.isHoliday
+            ? `${holiday.name}`
+            : highImpactEvents.length > 0
+            ? `${highImpactEvents.length}x High Impact USD`
+            : isHistorical
+            ? "Archiwum (brak High Impact USD)"
+            : "Standardowa sesja NY"),
+      tradeReason: holiday.fullClose
+        ? `Święto ${holiday.name} — pełne zamknięcie/niska płynność MNQ.`
+        : parsed?.tradeReason ||
+          (holiday.isHoliday
+            ? `${holiday.name} — ${holiday.earlyCloseNote || "uwaga na płynność"}.`
+            : highImpactEvents.length > 0
+            ? `Wykryto ${highImpactEvents.length} wydarzeń High Impact dla USD.`
+            : `Brak wydarzeń High Impact dla USD. Standardowa sesja MNQ (otwarcie ${nyOpenHour}:30 PL).`),
+      isBankHoliday: holiday.isHoliday,
+      sessionClosePL: holiday.fullClose
+        ? defaultClosePL
+        : parsed?.sessionClosePL || defaultClosePL,
+      avoidWindowPL: computedAvoidWindow,
       majorNews,
     };
 
