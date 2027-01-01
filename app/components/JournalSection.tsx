@@ -156,14 +156,19 @@ function applyTrueDashboardCap(list: TradeEntry[], enabled: boolean): TradeEntry
   for (const t of list) {
     const key = `${t.year}-${monthIndex(t.month)}-${parseDayNumber(t.day)}`;
     const currentDayR = dayRunningR.get(key) ?? 0;
+    const rawRr = Number(t.rr) || 0;
 
-    if (currentDayR >= DAILY_CAP_R) {
-      continue;
+    let effectiveRr = rawRr;
+    if (rawRr > 0) {
+      const remaining = Math.max(0, DAILY_CAP_R - currentDayR);
+      if (remaining <= 0) {
+        continue;
+      }
+      effectiveRr = Math.min(rawRr, remaining);
     }
 
-    const rr = Number(t.rr) || 0;
-    result.push(t);
-    dayRunningR.set(key, currentDayR + rr);
+    result.push({ ...t, rr: effectiveRr });
+    dayRunningR.set(key, currentDayR + effectiveRr);
   }
 
   return result;
