@@ -81,12 +81,14 @@ export default function HomePage() {
   const [trades, setTrades] = useState<TradeEntry[]>([]);
 
   const initialParts = todayKey.split("-").map(Number);
-  const [viewYear, setViewYear] = useState<number>(
-    Math.max(MIN_YEAR, initialParts[0] || 2026)
-  );
-  const [viewMonth, setViewMonth] = useState<number>(
-    (initialParts[1] || 12) - 1
-  );
+  const currentMonthYear = Math.max(MIN_YEAR, initialParts[0] || 2026);
+  const currentMonthIndex = (initialParts[1] || 1) - 1;
+
+  const [viewYear, setViewYear] = useState<number>(currentMonthYear);
+  const [viewMonth, setViewMonth] = useState<number>(currentMonthIndex);
+
+  const isViewingCurrentMonth =
+    viewYear === currentMonthYear && viewMonth === currentMonthIndex;
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -466,6 +468,18 @@ export default function HomePage() {
                     >
                       →
                     </button>
+                    {!isViewingCurrentMonth && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setViewYear(currentMonthYear);
+                          setViewMonth(currentMonthIndex);
+                        }}
+                        className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                      >
+                        Ten mies.
+                      </button>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 rounded-xl bg-[#070b12] p-0.5 text-[11px] ring-1 ring-white/5">
