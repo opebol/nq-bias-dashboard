@@ -153,6 +153,11 @@ function rrToOutcome(rr: number): TradeOutcome {
   return "BE";
 }
 
+function normalizeMonth(month: string): string {
+  const idx = MONTHS.findIndex((m) => m.toLowerCase() === month.trim().toLowerCase());
+  return idx >= 0 ? MONTHS[idx] : "January";
+}
+
 function monthIndex(month: string): number {
   const idx = MONTHS.findIndex((m) => m.toLowerCase() === month.trim().toLowerCase());
   return idx >= 0 ? idx : 0;
@@ -160,12 +165,33 @@ function monthIndex(month: string): number {
 
 function parseDayNumber(day?: string): number {
   if (!day) return 0;
-  const match = day.match(/\d+/);
+  const match = String(day).match(/\d+/);
   return match ? parseInt(match[0], 10) : 0;
 }
 
 function noTradeKey(year: number, month: string): string {
-  return `${year}-${month}`;
+  return `${year}-${normalizeMonth(month)}`;
+}
+
+function normalizeNoTradeMap(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const match = k.match(/^(\d{4})[-_]([A-Za-z]+)$/);
+    const key = match ? `${Number(match[1])}-${normalizeMonth(match[2])}` : k;
+    const list = Array.isArray(v)
+      ? Array.from(
+          new Set(
+            v
+              .map((d) => parseDayNumber(String(d)))
+              .filter((n) => n >= 1 && n <= 31)
+              .map((n) => String(n))
+          )
+        ).sort((a, b) => Number(a) - Number(b))
+      : [];
+    if (list.length > 0) out[key] = list;
+  }
+  return out;
 }
 
 function daysInMonth(year: number, monthIdx: number): number {
@@ -389,7 +415,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [newSetupName, setNewSetupName] = useState("");
   const [showSetupManager, setShowSetupManager] = useState(false);
   const [showNoTradeManager, setShowNoTradeManager] = useState(false);
-  const [noTradeMonth, setNoTradeMonth] = useState("December");
+  const [noTradeMonth, setNoTradeMonth] = useState("January");
   const [noTradeDayInput, setNoTradeDayInput] = useState("");
 
   const [filterMonth, setFilterMonth] = useState("ALL");
@@ -451,14 +477,18 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const res = await fetch("/api/journal", { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd ładowania danych.");
-      setState(json);
-      const tax = String(json.defaultTaxRatePct ?? 19);
+      const normalized: JournalState = {
+        ...json,
+        noTradeDays: normalizeNoTradeMap(json.noTradeDays),
+      };
+      setState(normalized);
+      const tax = String(normalized.defaultTaxRatePct ?? 19);
       setPTax(tax);
       setDefaultTaxInput(tax);
-      if (Array.isArray(json.accounts) && json.accounts.length > 0 && !pAccountId) {
-        const firstAcc = json.accounts[0];
+      if (Array.isArray(normalized.accounts) && normalized.accounts.length > 0 && !pAccountId) {
+        const firstAcc = normalized.accounts[0];
         setPAccountId(firstAcc.id);
-        const matchedType = (json.accountTypes || []).find(
+        const matchedType = (normalized.accountTypes || []).find(
           (at: AccountTypeSetting) => at.name === firstAcc.accountType
         );
         if (matchedType) setPSplit(String(matchedType.profitSplitPct));
@@ -474,16 +504,33 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     setSaving(true);
     setErr(null);
     setMsg(null);
+    const normalizedNext: JournalState = {
+      ...next,
+      noTradeDays: normalizeNoTradeMap(next.noTradeDays),
+    };
     try {
       const res = await fetch("/api/journal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next),
+        body: JSON.stringify(normalizedNext),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd zapisu.");
-      setState(json);
-      if (toast) {
+
+      const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
+      const hadNoTradeSent = Object.keys(normalizedNext.noTradeDays || {}).length > 0;
+      const apiStrippedNoTrade = hadNoTradeSent && Object.keys(serverNoTrade).length === 0;
+
+      setState({
+        ...json,
+        noTradeDays: apiStrippedNoTrade ? normalizedNext.noTradeDays : serverNoTrade,
+      });
+
+      if (apiStrippedNoTrade) {
+        setErr(
+          "Zapisano lokalnie, ale /api/journal wycięło noTradeDays przy zapisie — dodaj noTradeDays do whitelisty w route.ts."
+        );
+      } else if (toast) {
         setMsg(toast);
         setTimeout(() => setMsg(null), 2200);
       }
@@ -506,7 +553,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd przywracania seeda.");
-      setState(json);
+      setState({
+        ...json,
+        noTradeDays: normalizeNoTradeMap(json.noTradeDays),
+      });
       setMsg("Przywrócono trade'y z journalSeed.ts");
       setTimeout(() => setMsg(null), 2500);
     } catch (e: unknown) {
@@ -522,7 +572,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   }, []);
 
   const trades = state?.trades || [];
-  const noTradeDays = state?.noTradeDays || {};
+  const noTradeDays = useMemo(() => normalizeNoTradeMap(state?.noTradeDays), [state?.noTradeDays]);
 
   const setupList = useMemo(() => {
     if (Array.isArray(state?.setups) && state.setups.length > 0) return state.setups;
@@ -596,7 +646,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     const now = new Date();
 
     const monthRows = MONTHS.map((m, mIdx) => {
-      const mt = filteredTrades.filter((t) => t.month.toLowerCase() === m.toLowerCase());
+      const mt = filteredTrades.filter((t) => normalizeMonth(t.month) === m);
       const mw = mt.filter((t) => t.outcome === "WIN").length;
       const ml = mt.filter((t) => t.outcome === "LOSS").length;
       const mbe = mt.filter((t) => t.outcome === "BE").length;
@@ -618,7 +668,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
         const tradedDaysSet = new Set(
           sourceTrades
-            .filter((t) => Number(t.year) === y && t.month.toLowerCase() === m.toLowerCase())
+            .filter((t) => Number(t.year) === y && normalizeMonth(t.month) === m)
             .map((t) => parseDayNumber(t.day))
             .filter((n) => n > 0 && n <= cutoffDay)
         );
@@ -786,7 +836,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     const parsedRr = parseFloat(tRr.replace(",", "."));
     const rr = Number.isFinite(parsedRr) ? parsedRr : 0;
     const entry: TradeEntry = {
-      id: uid(), year, month: tMonth, day: tDay.trim(),
+      id: uid(), year, month: normalizeMonth(tMonth), day: tDay.trim(),
       setup: tSetup, rr, outcome: rrToOutcome(rr), notes: tNotes.trim(),
     };
     saveState({ ...state, setups: setupList, trades: [...state.trades, entry] }, "Trade dodany");
@@ -796,7 +846,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   function startEdit(t: TradeEntry) {
     setEditingId(t.id);
     setEditDraft({
-      month: t.month, day: t.day || "", setup: t.setup.toLowerCase(),
+      month: normalizeMonth(t.month), day: t.day || "", setup: t.setup.toLowerCase(),
       rr: String(t.rr), notes: t.notes || "",
     });
   }
@@ -809,7 +859,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       t.id === id
         ? {
             ...t,
-            month: editDraft.month,
+            month: normalizeMonth(editDraft.month),
             day: editDraft.day.trim(),
             setup: editDraft.setup,
             rr,
@@ -851,10 +901,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         {
           defaultTaxRatePct: Number(parsed.defaultTaxRatePct) || 19,
           setups: Array.isArray(parsed.setups) ? parsed.setups : setupList,
-          noTradeDays:
-            parsed.noTradeDays && typeof parsed.noTradeDays === "object"
-              ? parsed.noTradeDays
-              : {},
+          noTradeDays: normalizeNoTradeMap(parsed.noTradeDays),
           accountTypes: Array.isArray(parsed.accountTypes) ? parsed.accountTypes : [],
           accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
           payouts: Array.isArray(parsed.payouts) ? parsed.payouts : [],
@@ -1427,7 +1474,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         const yearTrades = trades
           .map((t, idx) => ({ t, idx }))
           .filter(({ t }) => Number(t.year) === yearNum)
-          .filter(({ t }) => (filterMonth === "ALL" ? true : t.month === filterMonth))
+          .filter(({ t }) => (filterMonth === "ALL" ? true : normalizeMonth(t.month) === filterMonth))
           .filter(({ t }) => (filterSetup === "ALL" ? true : t.setup.toLowerCase() === filterSetup.toLowerCase()))
           .filter(({ t }) => (filterOutcome === "ALL" ? true : t.outcome === filterOutcome))
           .filter(({ t }) => {
@@ -1439,6 +1486,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           .map(({ t }) => t);
 
         const activeNoTradeList = noTradeDays[noTradeKey(yearNum, noTradeMonth)] || [];
+        const yearNoTradeEntries = MONTHS.flatMap((m) =>
+          (noTradeDays[noTradeKey(yearNum, m)] || []).map((d) => ({ month: m, day: d }))
+        );
 
         return (
           <div className="space-y-3.5 sm:space-y-4">
@@ -1466,7 +1516,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     onClick={() => setShowNoTradeManager((v) => !v)}
                     className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
                   >
-                    {showNoTradeManager ? "Ukryj no-trade" : "No-trade dni"}
+                    {showNoTradeManager ? "Ukryj no-trade" : `No-trade dni (${yearNoTradeEntries.length})`}
                   </button>
                   <button
                     type="button"
@@ -1520,17 +1570,22 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     </button>
                   </div>
 
+                  <div className="mb-2 text-[11px] text-slate-400">
+                    Wybrany miesiąc ({noTradeMonth}):{" "}
+                    <strong className="text-amber-200">{activeNoTradeList.join(", ") || "brak"}</strong>
+                  </div>
+
                   <div className="flex flex-wrap gap-1.5">
-                    {activeNoTradeList.length > 0 ? (
-                      activeNoTradeList.map((d) => (
+                    {yearNoTradeEntries.length > 0 ? (
+                      yearNoTradeEntries.map(({ month, day }) => (
                         <span
-                          key={d}
+                          key={`${month}-${day}`}
                           className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
                         >
-                          {noTradeMonth.slice(0, 3)} {d}
+                          {month.slice(0, 3)} {day}
                           <button
                             type="button"
-                            onClick={() => removeNoTradeDay(yearNum, noTradeMonth, d)}
+                            onClick={() => removeNoTradeDay(yearNum, month, day)}
                             className="text-amber-300/80 hover:text-rose-400"
                           >
                             ×
@@ -1539,7 +1594,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       ))
                     ) : (
                       <span className="text-[11px] text-slate-500">
-                        Brak dni no-trade / bank holiday dla {noTradeMonth} {yearNum}.
+                        Brak dni no-trade / bank holiday dla {yearNum}.
                       </span>
                     )}
                   </div>
