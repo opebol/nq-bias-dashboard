@@ -62,6 +62,48 @@ function parseDayNum(day?: string): number {
   return m ? parseInt(m[0], 10) : 0;
 }
 
+function normalizeMonthEn(month: string): string {
+  const idx = MONTHS_EN.findIndex(
+    (m) => m.toLowerCase() === String(month || "").trim().toLowerCase()
+  );
+  return idx >= 0 ? MONTHS_EN[idx] : "January";
+}
+
+function normalizeNoTradeMap(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, string[]> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const match = key.match(/^(\d{4})[-_\s]([A-Za-z]+)$/);
+    const normKey = match
+      ? `${Number(match[1])}-${normalizeMonthEn(match[2])}`
+      : key.trim();
+    if (!normKey || !Array.isArray(value)) continue;
+    const days = Array.from(
+      new Set(
+        value
+          .map((d) => parseDayNum(String(d)))
+          .filter((n) => n >= 1 && n <= 31)
+          .map(String)
+      )
+    ).sort((a, b) => Number(a) - Number(b));
+    if (days.length > 0) {
+      out[normKey] = days;
+    }
+  }
+  return out;
+}
+
+function isMonthRevealedForNoTrade(
+  year: number,
+  monthIdx: number,
+  todayKey: string
+): boolean {
+  const [curYear, curMonth1Based] = todayKey.split("-").map(Number);
+  if (year < curYear) return true;
+  if (year === curYear) return monthIdx + 1 <= curMonth1Based;
+  return false;
+}
+
 const NAV_TABS: { id: MainTab; label: string }[] = [
   { id: "session", label: "Sesja" },
   { id: "dashboard", label: "Dashboard" },
@@ -79,6 +121,7 @@ export default function HomePage() {
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [calendarTrueMode, setCalendarTrueMode] = useState<boolean>(false);
   const [trades, setTrades] = useState<TradeEntry[]>([]);
+  const [noTradeDays, setNoTradeDays] = useState<Record<string, string[]>>({});
 
   const initialParts = todayKey.split("-").map(Number);
   const currentMonthYear = Math.max(MIN_YEAR, initialParts[0] || 2026);
@@ -137,6 +180,7 @@ export default function HomePage() {
       if (Array.isArray(json?.trades)) {
         setTrades(json.trades);
       }
+      setNoTradeDays(normalizeNoTradeMap(json?.noTradeDays));
     } catch {
       // Ignoruj brak journala
     }
@@ -170,6 +214,12 @@ export default function HomePage() {
     loadTradesForCalendar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (tab === "session") {
+      loadTradesForCalendar();
+    }
+  }, [tab]);
 
   const highImpactNews = useMemo(() => {
     return (data?.majorNews || []).filter((n) => HIGH_IMPACT_REGEX.test(n));
@@ -223,6 +273,14 @@ export default function HomePage() {
     return out;
   }, [trades, calendarTrueMode]);
 
+  const activeNoTradeDaysSet = useMemo(() => {
+    if (!isMonthRevealedForNoTrade(viewYear, viewMonth, todayKey)) {
+      return new Set<number>();
+    }
+    const key = `${viewYear}-${MONTHS_EN[viewMonth]}`;
+    return new Set((noTradeDays[key] || []).map((d) => Number(d)));
+  }, [noTradeDays, viewYear, viewMonth, todayKey]);
+
   const calendarWeeks = useMemo(() => {
     const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
     type Cell = {
@@ -233,6 +291,7 @@ export default function HomePage() {
       count: number;
       wins: number;
       losses: number;
+      isNoTrade: boolean;
     };
     const weeks: { days: Cell[]; weekRr: number; weekWins: number; weekLosses: number }[] = [];
 
@@ -247,7 +306,7 @@ export default function HomePage() {
       if (!firstWeekdayAdded) {
         for (let i = 0; i < dow - 1; i++) {
           currentWeek.push({
-            key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0,
+            key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0, isNoTrade: false,
           });
         }
         firstWeekdayAdded = true;
@@ -257,7 +316,8 @@ export default function HomePage() {
       const m = dayMetricsMap.get(key) || {
         rr: 0, wr: null, count: 0, wins: 0, losses: 0,
       };
-      currentWeek.push({ key, day: d, ...m });
+      const isNoTrade = m.count === 0 && activeNoTradeDaysSet.has(d);
+      currentWeek.push({ key, day: d, ...m, isNoTrade });
 
       if (currentWeek.length === 5) {
         const weekRr = currentWeek.reduce((s, c) => s + (c.count > 0 ? c.rr : 0), 0);
@@ -271,7 +331,7 @@ export default function HomePage() {
     if (currentWeek.length > 0) {
       while (currentWeek.length < 5) {
         currentWeek.push({
-          key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0,
+          key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0, isNoTrade: false,
         });
       }
       const weekRr = currentWeek.reduce((s, c) => s + (c.count > 0 ? c.rr : 0), 0);
@@ -281,7 +341,7 @@ export default function HomePage() {
     }
 
     return weeks;
-  }, [viewYear, viewMonth, dayMetricsMap]);
+  }, [viewYear, viewMonth, dayMetricsMap, activeNoTradeDaysSet]);
 
   const monthSummary = useMemo(() => {
     const prefix = `${viewYear}-${pad2(viewMonth + 1)}-`;
@@ -537,13 +597,15 @@ export default function HomePage() {
                         const isOut = cell.key > todayKey || cell.key < MIN_DATE_KEY;
                         const isSel = cell.key === selectedDate;
                         const bgClass =
-                          cell.count === 0
-                            ? "border-white/5 bg-[#070b12]/70 text-slate-200"
-                            : cell.rr > 0
-                            ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
-                            : cell.rr < 0
-                            ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
-                            : "border-white/15 bg-white/5 text-slate-200";
+                          cell.count > 0
+                            ? cell.rr > 0
+                              ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
+                              : cell.rr < 0
+                              ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
+                              : "border-white/15 bg-white/5 text-slate-200"
+                            : cell.isNoTrade
+                            ? "border-amber-400/70 bg-amber-400/15 text-amber-100"
+                            : "border-white/5 bg-[#070b12]/70 text-slate-200";
 
                         return (
                           <button
@@ -582,6 +644,10 @@ export default function HomePage() {
                                     : "BE"}
                                 </span>
                               </>
+                            ) : cell.isNoTrade ? (
+                              <span className="text-[9px] font-semibold text-amber-300">
+                                NO-TRADE
+                              </span>
                             ) : (
                               <span className="text-[9px] text-slate-600">—</span>
                             )}
