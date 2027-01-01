@@ -200,11 +200,18 @@ export default function HomePage() {
       let counted = 0;
 
       for (const t of list) {
-        if (calendarTrueMode && runningR >= DAILY_CAP_R) {
-          continue;
+        const rawRr = Number(t.rr) || 0;
+        let effectiveRr = rawRr;
+
+        if (calendarTrueMode && rawRr > 0) {
+          const remaining = Math.max(0, DAILY_CAP_R - runningR);
+          if (remaining <= 0) {
+            continue;
+          }
+          effectiveRr = Math.min(rawRr, remaining);
         }
-        const rr = Number(t.rr) || 0;
-        runningR += rr;
+
+        runningR += effectiveRr;
         counted++;
         if (t.outcome === "WIN") wins++;
         if (t.outcome === "LOSS") losses++;
@@ -313,7 +320,6 @@ export default function HomePage() {
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-[#070b12] text-slate-100">
       <main className="mx-auto w-full max-w-6xl px-3 py-4 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-7">
-        {/* Header + Nawigacja (zero poziomego scrolla — siatka 3x2 na telefonie) */}
         <header className="mb-4 flex w-full flex-col gap-3 rounded-2xl border border-white/10 bg-[#0e1420]/90 p-3.5 shadow-xl shadow-black/20 backdrop-blur-md sm:mb-6 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
@@ -353,7 +359,6 @@ export default function HomePage() {
 
         {tab === "session" && (
           <div className="mx-auto w-full max-w-4xl space-y-3.5 sm:space-y-4">
-            {/* Pasek daty */}
             <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid grid-cols-[44px_1fr_44px] items-center rounded-xl border border-white/10 bg-[#0e1420] sm:flex">
                 <button
