@@ -48,6 +48,7 @@ export type PayoutEntry = {
 export type JournalState = {
   defaultTaxRatePct: number;
   setups?: string[];
+  noTradeDays?: Record<string, string[]>;
   accountTypes: AccountTypeSetting[];
   accounts: AccountEntry[];
   payouts: PayoutEntry[];
@@ -138,6 +139,23 @@ function parseDayNumber(day?: string): number {
   return match ? parseInt(match[0], 10) : 0;
 }
 
+function noTradeKey(year: number, month: string): string {
+  return `${year}-${month}`;
+}
+
+function isWeekdayDate(year: number, monthIdx: number, day: number): boolean {
+  const dt = new Date(Date.UTC(year, monthIdx, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== monthIdx ||
+    dt.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  const dow = dt.getUTCDay();
+  return dow !== 0 && dow !== 6;
+}
+
 function compareTradesDesc(a: TradeEntry, b: TradeEntry, indexA: number, indexB: number): number {
   if (b.year !== a.year) return b.year - a.year;
   const mDiff = monthIndex(b.month) - monthIndex(a.month);
@@ -193,20 +211,6 @@ function calcConsistency(account: AccountEntry) {
     over,
     label: over ? `${pct.toFixed(0)}% > ${limit}%` : `${pct.toFixed(0)}% / ${limit}%`,
   };
-}
-
-function getCurrentWeekRange(now = new Date()): { start: Date; end: Date } {
-  const local = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const day = local.getDay();
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-  const start = new Date(local);
-  start.setDate(local.getDate() + diffToMonday);
-  start.setHours(0, 0, 0, 0);
-
-  const end = new Date(start);
-  end.setDate(start.getDate() + 6);
-  end.setHours(23, 59, 59, 999);
-  return { start, end };
 }
 
 function normalizeMistakeItem(item: string | MistakeItem, idx: number): MistakeItem {
@@ -348,6 +352,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
   const [newSetupName, setNewSetupName] = useState("");
   const [showSetupManager, setShowSetupManager] = useState(false);
+  const [showNoTradeManager, setShowNoTradeManager] = useState(false);
+  const [noTradeMonth, setNoTradeMonth] = useState("December");
+  const [noTradeDayInput, setNoTradeDayInput] = useState("");
 
   const [filterMonth, setFilterMonth] = useState("ALL");
   const [filterSetup, setFilterSetup] = useState("ALL");
@@ -479,6 +486,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   }, []);
 
   const trades = state?.trades || [];
+  const noTradeDays = state?.noTradeDays || {};
 
   const setupList = useMemo(() => {
     if (Array.isArray(state?.setups) && state.setups.length > 0) return state.setups;
@@ -494,21 +502,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         : trades.filter((t) => Number(t.year) === dashYear);
     return applyTrueDashboardCap(base, trueMode);
   }, [trades, dashYear, trueMode]);
-
-  const weekR = useMemo(() => {
-    const { start, end } = getCurrentWeekRange();
-    const cappedAll = applyTrueDashboardCap(trades, trueMode);
-    return cappedAll.reduce((sum, t) => {
-      const mIdx = monthIndex(t.month);
-      const dayNum = parseDayNumber(t.day);
-      if (!dayNum) return sum;
-      const dt = new Date(Number(t.year), mIdx, dayNum, 12, 0, 0);
-      if (dt >= start && dt <= end) {
-        return sum + (Number(t.rr) || 0);
-      }
-      return sum;
-    }, 0);
-  }, [trades, trueMode]);
 
   const stats = useMemo(() => {
     const total = filteredTrades.length;
@@ -558,26 +551,64 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       setupMap.set(key, prev);
     }
 
-    const monthRows = MONTHS.map((m) => {
+    const yearsToCount: number[] = dashYear === "ALL" ? [2026, 2027] : [dashYear];
+    const sourceTrades =
+      dashYear === "ALL"
+        ? trades
+        : trades.filter((t) => Number(t.year) === dashYear);
+
+    const monthRows = MONTHS.map((m, mIdx) => {
       const mt = filteredTrades.filter((t) => t.month.toLowerCase() === m.toLowerCase());
       const mw = mt.filter((t) => t.outcome === "WIN").length;
       const ml = mt.filter((t) => t.outcome === "LOSS").length;
       const mbe = mt.filter((t) => t.outcome === "BE").length;
       const mr = mt.reduce((s, t) => s + (Number(t.rr) || 0), 0);
+
+      let noTradeCount = 0;
+      let zeroTradeDaysCount = 0;
+
+      for (const y of yearsToCount) {
+        const excludedSet = new Set(
+          (noTradeDays[noTradeKey(y, m)] || []).map((d) => parseDayNumber(d)).filter((n) => n > 0)
+        );
+        noTradeCount += excludedSet.size;
+
+        const tradedDaysSet = new Set(
+          sourceTrades
+            .filter((t) => Number(t.year) === y && t.month.toLowerCase() === m.toLowerCase())
+            .map((t) => parseDayNumber(t.day))
+            .filter((n) => n > 0)
+        );
+
+        for (let d = 1; d <= 31; d++) {
+          if (!isWeekdayDate(y, mIdx, d)) continue;
+          if (excludedSet.has(d)) continue;
+          if (!tradedDaysSet.has(d)) {
+            zeroTradeDaysCount += 1;
+          }
+        }
+      }
+
       return {
         month: m, trades: mt.length, wins: mw, losses: ml, be: mbe,
         wr: mw + ml > 0 ? (mw / (mw + ml)) * 100 : 0,
         totalR: mr, avgR: mt.length > 0 ? mr / mt.length : 0,
+        noTradeDays: noTradeCount,
+        zeroTradeDays: zeroTradeDaysCount,
       };
     });
+
+    const totalZeroTradeDays = monthRows.reduce((s, m) => s + m.zeroTradeDays, 0);
+    const totalNoTradeDays = monthRows.reduce((s, m) => s + m.noTradeDays, 0);
 
     return {
       total, wins, losses, be, totalR, pureWinRate, avgWinR, profitFactor,
       maxDrawdownR, maxWinStreak, maxLossStreak, eqPoints,
+      totalZeroTradeDays, totalNoTradeDays,
       setupRows: Array.from(setupMap.values()).sort((a, b) => b.r - a.r),
       monthRows,
     };
-  }, [filteredTrades]);
+  }, [filteredTrades, trades, dashYear, noTradeDays]);
 
   const payoutRows = useMemo(() => {
     return (state?.payouts || [])
@@ -625,6 +656,46 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     if (!acc) return;
     const typeCfg = state.accountTypes.find((at) => at.name === acc.accountType);
     if (typeCfg) setPSplit(String(typeCfg.profitSplitPct));
+  }
+
+  function addNoTradeDay(year: 2026 | 2027) {
+    if (!state) return;
+    const dayNum = parseDayNumber(noTradeDayInput);
+    if (!dayNum || dayNum < 1 || dayNum > 31) {
+      setErr("Podaj poprawny numer dnia (1–31).");
+      return;
+    }
+    const mIdx = monthIndex(noTradeMonth);
+    if (!isWeekdayDate(year, mIdx, dayNum)) {
+      setErr("Weekend (Sb/Nd) nie jest liczony jako dzień roboczy.");
+      return;
+    }
+    const key = noTradeKey(year, noTradeMonth);
+    const current = new Set(noTradeDays[key] || []);
+    current.add(String(dayNum));
+    const sorted = Array.from(current).sort((a, b) => Number(a) - Number(b));
+    const nextMap = { ...noTradeDays, [key]: sorted };
+    setNoTradeDayInput("");
+    saveState(
+      { ...state, noTradeDays: nextMap },
+      `Dodano no-trade day: ${noTradeMonth} ${dayNum}`
+    );
+  }
+
+  function removeNoTradeDay(year: 2026 | 2027, month: string, day: string) {
+    if (!state) return;
+    const key = noTradeKey(year, month);
+    const nextList = (noTradeDays[key] || []).filter((d) => d !== day);
+    const nextMap = { ...noTradeDays };
+    if (nextList.length === 0) {
+      delete nextMap[key];
+    } else {
+      nextMap[key] = nextList;
+    }
+    saveState(
+      { ...state, noTradeDays: nextMap },
+      `Usunięto no-trade day: ${month} ${day}`
+    );
   }
 
   function addSetup() {
@@ -723,6 +794,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         {
           defaultTaxRatePct: Number(parsed.defaultTaxRatePct) || 19,
           setups: Array.isArray(parsed.setups) ? parsed.setups : setupList,
+          noTradeDays:
+            parsed.noTradeDays && typeof parsed.noTradeDays === "object"
+              ? parsed.noTradeDays
+              : {},
           accountTypes: Array.isArray(parsed.accountTypes) ? parsed.accountTypes : [],
           accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
           payouts: Array.isArray(parsed.payouts) ? parsed.payouts : [],
@@ -1100,7 +1175,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 { label: "Trades", value: `${stats.total} (${stats.wins}W/${stats.losses}L/${stats.be}BE)`, accent: "text-slate-100" },
                 { label: "Avg Win", value: `${fmt(stats.avgWinR, 2)} R`, accent: "text-emerald-300" },
                 { label: "Streaks", value: `${stats.maxWinStreak}W / ${stats.maxLossStreak}L`, accent: "text-amber-300" },
-                { label: "This Week", value: `${weekR >= 0 ? "+" : ""}${fmt(weekR, 1)} R`, accent: weekR >= 0 ? "text-emerald-400" : "text-rose-400" },
+                { label: "0-Trade Days", value: `${stats.totalZeroTradeDays} dni`, accent: "text-slate-200" },
               ].map((k) => (
                 <div key={k.label} className={SUBCARD}>
                   <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
@@ -1217,19 +1292,24 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           </section>
 
           <section className={CARD}>
-            <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-              Monthly Summary ({dashYear === "ALL" ? "Wszystkie lata" : dashYear})
-            </h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                Monthly Summary ({dashYear === "ALL" ? "Wszystkie lata" : dashYear})
+              </h3>
+              <span className="text-[11px] text-slate-400">
+                0-Trade: <strong className="text-slate-200">{stats.totalZeroTradeDays}</strong> • No-Trade: <strong className="text-amber-300">{stats.totalNoTradeDays}</strong>
+              </span>
+            </div>
 
             <div className="space-y-2 md:hidden">
               {stats.monthRows
-                .filter((m) => m.trades > 0)
+                .filter((m) => m.trades > 0 || m.noTradeDays > 0)
                 .map((m) => (
                   <div key={m.month} className={`${SUBCARD} flex items-center justify-between gap-2`}>
                     <div>
                       <div className="text-xs font-bold text-white">{m.month}</div>
                       <div className="text-[11px] text-slate-400">
-                        {m.trades} tr • {m.wins}W/{m.losses}L/{m.be}BE • WR {fmt(m.wr, 0)}%
+                        {m.trades} tr • {m.wins}W/{m.losses}L/{m.be}BE • 0-Tr {m.zeroTradeDays} • No-Tr {m.noTradeDays}
                       </div>
                     </div>
                     <div className="text-right">
@@ -1240,7 +1320,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     </div>
                   </div>
                 ))}
-              {stats.monthRows.every((m) => m.trades === 0) && (
+              {stats.monthRows.every((m) => m.trades === 0 && m.noTradeDays === 0) && (
                 <div className="text-xs text-slate-500">Brak trade&apos;ów w tym okresie.</div>
               )}
             </div>
@@ -1254,6 +1334,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <th className="pb-2 text-right">W</th>
                     <th className="pb-2 text-right">L</th>
                     <th className="pb-2 text-right">BE</th>
+                    <th className="pb-2 text-right">0-Tr</th>
+                    <th className="pb-2 text-right">No-Tr</th>
                     <th className="pb-2 text-right">WR%</th>
                     <th className="pb-2 text-right">Total R</th>
                     <th className="pb-2 text-right">Avg R</th>
@@ -1261,12 +1343,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {stats.monthRows.map((m) => (
-                    <tr key={m.month} className={m.trades === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
+                    <tr key={m.month} className={m.trades === 0 && m.noTradeDays === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
                       <td className="py-2 font-medium">{m.month}</td>
                       <td className="py-2 text-right">{m.trades}</td>
                       <td className="py-2 text-right text-emerald-400/90">{m.wins}</td>
                       <td className="py-2 text-right text-rose-400/90">{m.losses}</td>
                       <td className="py-2 text-right">{m.be}</td>
+                      <td className="py-2 text-right text-slate-300">{m.zeroTradeDays}</td>
+                      <td className="py-2 text-right text-amber-300/90">{m.noTradeDays}</td>
                       <td className="py-2 text-right">{m.trades ? `${fmt(m.wr, 1)}%` : "-"}</td>
                       <td className={`py-2 text-right font-semibold ${m.totalR > 0 ? "text-emerald-400" : m.totalR < 0 ? "text-rose-400" : ""}`}>
                         {m.trades ? `${m.totalR >= 0 ? "+" : ""}${fmt(m.totalR, 1)} R` : "-"}
@@ -1297,6 +1381,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           .sort((a, b) => compareTradesDesc(a.t, b.t, a.idx, b.idx))
           .map(({ t }) => t);
 
+        const activeNoTradeList = noTradeDays[noTradeKey(yearNum, noTradeMonth)] || [];
+
         return (
           <div className="space-y-3.5 sm:space-y-4">
             <section className={CARD}>
@@ -1317,14 +1403,83 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     {previewOutcome}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowSetupManager((v) => !v)}
-                  className="rounded-xl border border-white/15 bg-[#070b12] px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/5"
-                >
-                  {showSetupManager ? "Ukryj setupy" : "Setupy"}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNoTradeManager((v) => !v)}
+                    className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                  >
+                    {showNoTradeManager ? "Ukryj no-trade" : "No-trade dni"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSetupManager((v) => !v)}
+                    className="rounded-xl border border-white/15 bg-[#070b12] px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/5"
+                  >
+                    {showSetupManager ? "Ukryj setupy" : "Setupy"}
+                  </button>
+                </div>
               </div>
+
+              {showNoTradeManager && (
+                <div className={`${SUBCARD} mb-4 border-amber-500/25`}>
+                  <div className="mb-2.5 flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <label className="block sm:w-44">
+                      <span className={LABEL}>Miesiąc</span>
+                      <select
+                        value={noTradeMonth}
+                        onChange={(e) => setNoTradeMonth(e.target.value)}
+                        className={INPUT}
+                      >
+                        {MONTHS.map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block sm:w-28">
+                      <span className={LABEL}>Dzień (1–31)</span>
+                      <input
+                        value={noTradeDayInput}
+                        onChange={(e) => setNoTradeDayInput(e.target.value)}
+                        placeholder="25"
+                        className={INPUT}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => addNoTradeDay(yearNum)}
+                      className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                    >
+                      + Dodaj no-trade
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeNoTradeList.length > 0 ? (
+                      activeNoTradeList.map((d) => (
+                        <span
+                          key={d}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
+                        >
+                          {noTradeMonth.slice(0, 3)} {d}
+                          <button
+                            type="button"
+                            onClick={() => removeNoTradeDay(yearNum, noTradeMonth, d)}
+                            className="text-amber-300/80 hover:text-rose-400"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[11px] text-slate-500">
+                        Brak dni no-trade / bank holiday dla {noTradeMonth} {yearNum}.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {showSetupManager && (
                 <div className={`${SUBCARD} mb-4`}>
