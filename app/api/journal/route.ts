@@ -51,6 +51,7 @@ export type PayoutEntry = {
 export type JournalState = {
   defaultTaxRatePct: number;
   setups: string[];
+  noTradeDays: Record<string, string[]>;
   accountTypes: AccountTypeSetting[];
   accounts: AccountEntry[];
   payouts: PayoutEntry[];
@@ -102,6 +103,11 @@ const FALLBACK_GEMINI_MODELS = [
   "gemini-3.0-flash",
 ];
 
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
 class RedisConfigError extends Error {
   constructor(message?: string) {
     super(
@@ -118,6 +124,38 @@ function cleanEnvValue(v?: string): string {
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizeMonth(month: string): string {
+  const idx = MONTHS.findIndex((m) => m.toLowerCase() === String(month || "").trim().toLowerCase());
+  return idx >= 0 ? MONTHS[idx] : "January";
+}
+
+function parseDayNumber(day: unknown): number {
+  const match = String(day ?? "").match(/\d+/);
+  return match ? parseInt(match[0], 10) : 0;
+}
+
+function normalizeNoTradeDays(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, string[]> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const match = key.match(/^(\d{4})[-_\s]([A-Za-z]+)$/);
+    const normKey = match ? `${Number(match[1])}-${normalizeMonth(match[2])}` : key.trim();
+    if (!normKey || !Array.isArray(value)) continue;
+    const days = Array.from(
+      new Set(
+        value
+          .map((d) => parseDayNumber(d))
+          .filter((n) => n >= 1 && n <= 31)
+          .map((n) => String(n))
+      )
+    ).sort((a, b) => Number(a) - Number(b));
+    if (days.length > 0) {
+      out[normKey] = days;
+    }
+  }
+  return out;
 }
 
 function getSeedSetups(): string[] {
@@ -189,6 +227,7 @@ function defaultState(): JournalState {
   return {
     defaultTaxRatePct: 19,
     setups: getSeedSetups(),
+    noTradeDays: {},
     accountTypes: [
       {
         id: "at-50k",
@@ -216,6 +255,7 @@ function normalizeState(raw: Partial<JournalState> | null | undefined): JournalS
     setups: Array.isArray(raw.setups)
       ? raw.setups.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
       : base.setups,
+    noTradeDays: normalizeNoTradeDays(raw.noTradeDays),
     accountTypes: Array.isArray(raw.accountTypes) ? raw.accountTypes : base.accountTypes,
     accounts: Array.isArray(raw.accounts) ? raw.accounts : base.accounts,
     payouts: Array.isArray(raw.payouts) ? raw.payouts : base.payouts,
@@ -586,6 +626,10 @@ export async function POST(req: Request) {
       setups: Array.isArray(body?.setups)
         ? body.setups.map((s: unknown) => String(s).trim().toLowerCase()).filter(Boolean)
         : current.setups,
+      noTradeDays:
+        body && Object.prototype.hasOwnProperty.call(body, "noTradeDays")
+          ? normalizeNoTradeDays(body.noTradeDays)
+          : current.noTradeDays,
       accountTypes: Array.isArray(body?.accountTypes)
         ? body.accountTypes
         : current.accountTypes,
