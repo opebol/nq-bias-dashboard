@@ -95,6 +95,7 @@ type MistakeAnalysis = {
 export type JournalTab = "dashboard" | "2026" | "2027" | "payouts" | "ai";
 
 const DAILY_CAP_R = 5;
+const NOTRADE_STORAGE_KEY = "mnq_journal_notrade_v1";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -154,12 +155,12 @@ function rrToOutcome(rr: number): TradeOutcome {
 }
 
 function normalizeMonth(month: string): string {
-  const idx = MONTHS.findIndex((m) => m.toLowerCase() === month.trim().toLowerCase());
+  const idx = MONTHS.findIndex((m) => m.toLowerCase() === String(month || "").trim().toLowerCase());
   return idx >= 0 ? MONTHS[idx] : "January";
 }
 
 function monthIndex(month: string): number {
-  const idx = MONTHS.findIndex((m) => m.toLowerCase() === month.trim().toLowerCase());
+  const idx = MONTHS.findIndex((m) => m.toLowerCase() === String(month || "").trim().toLowerCase());
   return idx >= 0 ? idx : 0;
 }
 
@@ -177,7 +178,7 @@ function normalizeNoTradeMap(raw: unknown): Record<string, string[]> {
   if (!raw || typeof raw !== "object") return {};
   const out: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const match = k.match(/^(\d{4})[-_]([A-Za-z]+)$/);
+    const match = k.match(/^(\d{4})[-_\s]([A-Za-z]+)$/);
     const key = match ? `${Number(match[1])}-${normalizeMonth(match[2])}` : k;
     const list = Array.isArray(v)
       ? Array.from(
@@ -194,14 +195,53 @@ function normalizeNoTradeMap(raw: unknown): Record<string, string[]> {
   return out;
 }
 
+function readLocalNoTradeMap(): Record<string, string[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(NOTRADE_STORAGE_KEY);
+    return raw ? normalizeNoTradeMap(JSON.parse(raw)) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalNoTradeMap(map: Record<string, string[]>) {
+  if (typeof window === "undefined") return;
+  try {
+    const normalized = normalizeNoTradeMap(map);
+    window.localStorage.setItem(NOTRADE_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function mergeNoTradeMaps(
+  primary: Record<string, string[]>,
+  fallback: Record<string, string[]>
+): Record<string, string[]> {
+  const keys = new Set([...Object.keys(fallback), ...Object.keys(primary)]);
+  const merged: Record<string, string[]> = {};
+  for (const key of keys) {
+    const p = primary[key] || [];
+    const f = fallback[key] || [];
+    const combined = Array.from(new Set([...p, ...f]))
+      .map((d) => parseDayNumber(d))
+      .filter((n) => n >= 1 && n <= 31)
+      .sort((a, b) => a - b)
+      .map((n) => String(n));
+    if (combined.length > 0) merged[key] = combined;
+  }
+  return merged;
+}
+
 function daysInMonth(year: number, monthIdx: number): number {
-  return new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+  return new Date(year, monthIdx + 1, 0).getDate();
 }
 
 function isWeekdayDate(year: number, monthIdx: number, day: number): boolean {
   const maxD = daysInMonth(year, monthIdx);
   if (day < 1 || day > maxD) return false;
-  const dow = new Date(Date.UTC(year, monthIdx, day)).getUTCDay();
+  const dow = new Date(year, monthIdx, day).getDay();
   return dow !== 0 && dow !== 6;
 }
 
@@ -477,11 +517,22 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const res = await fetch("/api/journal", { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd ładowania danych.");
+
+      const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
+      const localNoTrade = readLocalNoTradeMap();
+      const effectiveNoTrade =
+        Object.keys(serverNoTrade).length > 0
+          ? serverNoTrade
+          : localNoTrade;
+
+      writeLocalNoTradeMap(effectiveNoTrade);
+
       const normalized: JournalState = {
         ...json,
-        noTradeDays: normalizeNoTradeMap(json.noTradeDays),
+        noTradeDays: effectiveNoTrade,
       };
       setState(normalized);
+
       const tax = String(normalized.defaultTaxRatePct ?? 19);
       setPTax(tax);
       setDefaultTaxInput(tax);
@@ -508,6 +559,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       ...next,
       noTradeDays: normalizeNoTradeMap(next.noTradeDays),
     };
+    writeLocalNoTradeMap(normalizedNext.noTradeDays || {});
+
     try {
       const res = await fetch("/api/journal", {
         method: "POST",
@@ -518,17 +571,23 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       if (!res.ok) throw new Error(json.error || "Błąd zapisu.");
 
       const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
-      const hadNoTradeSent = Object.keys(normalizedNext.noTradeDays || {}).length > 0;
-      const apiStrippedNoTrade = hadNoTradeSent && Object.keys(serverNoTrade).length === 0;
+      const sentKeys = Object.keys(normalizedNext.noTradeDays || {});
+      const apiStrippedNoTrade = sentKeys.length > 0 && Object.keys(serverNoTrade).length === 0;
+
+      const mergedNoTrade = apiStrippedNoTrade
+        ? normalizedNext.noTradeDays
+        : mergeNoTradeMaps(serverNoTrade, {});
+
+      writeLocalNoTradeMap(mergedNoTrade || {});
 
       setState({
         ...json,
-        noTradeDays: apiStrippedNoTrade ? normalizedNext.noTradeDays : serverNoTrade,
+        noTradeDays: mergedNoTrade,
       });
 
       if (apiStrippedNoTrade) {
         setErr(
-          "Zapisano lokalnie, ale /api/journal wycięło noTradeDays przy zapisie — dodaj noTradeDays do whitelisty w route.ts."
+          "No-trade zapisane lokalnie (i liczone w statystykach), ale /api/journal nie zwróciło noTradeDays — dodaj noTradeDays do route.ts."
         );
       } else if (toast) {
         setMsg(toast);
@@ -553,9 +612,12 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd przywracania seeda.");
+      const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
+      const effectiveNoTrade =
+        Object.keys(serverNoTrade).length > 0 ? serverNoTrade : readLocalNoTradeMap();
       setState({
         ...json,
-        noTradeDays: normalizeNoTradeMap(json.noTradeDays),
+        noTradeDays: effectiveNoTrade,
       });
       setMsg("Przywrócono trade'y z journalSeed.ts");
       setTimeout(() => setMsg(null), 2500);
@@ -652,19 +714,25 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const mbe = mt.filter((t) => t.outcome === "BE").length;
       const mr = mt.reduce((s, t) => s + (Number(t.rr) || 0), 0);
 
-      let noTradeCount = 0;
+      let noTradeElapsedCount = 0;
+      let noTradeTotalCount = 0;
       let zeroTradeDaysCount = 0;
 
       for (const y of yearsToCount) {
         const cutoffDay = getCutoffDayForMonth(y, mIdx, now);
-        const excludedSet = new Set(
+        const allExcluded = new Set(
           (noTradeDays[noTradeKey(y, m)] || [])
             .map((d) => parseDayNumber(d))
             .filter((n) => n > 0 && isWeekdayDate(y, mIdx, n))
         );
-        noTradeCount += excludedSet.size;
+        noTradeTotalCount += allExcluded.size;
 
         if (cutoffDay <= 0) continue;
+
+        const excludedElapsed = new Set(
+          Array.from(allExcluded).filter((n) => n <= cutoffDay)
+        );
+        noTradeElapsedCount += excludedElapsed.size;
 
         const tradedDaysSet = new Set(
           sourceTrades
@@ -675,7 +743,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
         for (let d = 1; d <= cutoffDay; d++) {
           if (!isWeekdayDate(y, mIdx, d)) continue;
-          if (excludedSet.has(d)) continue;
+          if (excludedElapsed.has(d)) continue;
           if (!tradedDaysSet.has(d)) {
             zeroTradeDaysCount += 1;
           }
@@ -686,18 +754,20 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         month: m, trades: mt.length, wins: mw, losses: ml, be: mbe,
         wr: mw + ml > 0 ? (mw / (mw + ml)) * 100 : 0,
         totalR: mr, avgR: mt.length > 0 ? mr / mt.length : 0,
-        noTradeDays: noTradeCount,
+        noTradeDays: noTradeElapsedCount,
+        noTradeTotalDays: noTradeTotalCount,
         zeroTradeDays: zeroTradeDaysCount,
       };
     });
 
     const totalZeroTradeDays = monthRows.reduce((s, m) => s + m.zeroTradeDays, 0);
     const totalNoTradeDays = monthRows.reduce((s, m) => s + m.noTradeDays, 0);
+    const totalNoTradePlanned = monthRows.reduce((s, m) => s + m.noTradeTotalDays, 0);
 
     return {
       total, wins, losses, be, totalR, pureWinRate, avgWinR, profitFactor,
       maxDrawdownR, maxWinStreak, maxLossStreak, eqPoints,
-      totalZeroTradeDays, totalNoTradeDays,
+      totalZeroTradeDays, totalNoTradeDays, totalNoTradePlanned,
       setupRows: Array.from(setupMap.values()).sort((a, b) => b.r - a.r),
       monthRows,
     };
@@ -786,6 +856,17 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     saveState(
       { ...state, noTradeDays: nextMap },
       `Załadowano bank holidays CME/USD dla ${year}`
+    );
+  }
+
+  function clearNoTradeMonth(year: 2026 | 2027, month: string) {
+    if (!state) return;
+    const key = noTradeKey(year, month);
+    const nextMap = { ...noTradeDays };
+    delete nextMap[key];
+    saveState(
+      { ...state, noTradeDays: nextMap },
+      `Wyczyszczono no-trade dla ${month} ${year}`
     );
   }
 
@@ -1401,19 +1482,19 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 Monthly Summary ({dashYear === "ALL" ? "Wszystkie lata" : dashYear})
               </h3>
               <span className="text-[11px] text-slate-400">
-                0-Trade: <strong className="text-slate-200">{stats.totalZeroTradeDays}</strong> • No-Trade: <strong className="text-amber-300">{stats.totalNoTradeDays}</strong>
+                0-Trade: <strong className="text-slate-200">{stats.totalZeroTradeDays}</strong> • No-Trade: <strong className="text-amber-300">{stats.totalNoTradeDays}</strong> (plan: {stats.totalNoTradePlanned})
               </span>
             </div>
 
             <div className="space-y-2 md:hidden">
               {stats.monthRows
-                .filter((m) => m.trades > 0 || m.noTradeDays > 0 || m.zeroTradeDays > 0)
+                .filter((m) => m.trades > 0 || m.noTradeTotalDays > 0 || m.zeroTradeDays > 0)
                 .map((m) => (
                   <div key={m.month} className={`${SUBCARD} flex items-center justify-between gap-2`}>
                     <div>
                       <div className="text-xs font-bold text-white">{m.month}</div>
                       <div className="text-[11px] text-slate-400">
-                        {m.trades} tr • {m.wins}W/{m.losses}L/{m.be}BE • 0-Tr {m.zeroTradeDays} • No-Tr {m.noTradeDays}
+                        {m.trades} tr • {m.wins}W/{m.losses}L/{m.be}BE • 0-Tr {m.zeroTradeDays} • No-Tr {m.noTradeDays}/{m.noTradeTotalDays}
                       </div>
                     </div>
                     <div className="text-right">
@@ -1424,7 +1505,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     </div>
                   </div>
                 ))}
-              {stats.monthRows.every((m) => m.trades === 0 && m.noTradeDays === 0 && m.zeroTradeDays === 0) && (
+              {stats.monthRows.every((m) => m.trades === 0 && m.noTradeTotalDays === 0 && m.zeroTradeDays === 0) && (
                 <div className="text-xs text-slate-500">Brak danych w tym okresie.</div>
               )}
             </div>
@@ -1447,14 +1528,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {stats.monthRows.map((m) => (
-                    <tr key={m.month} className={m.trades === 0 && m.noTradeDays === 0 && m.zeroTradeDays === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
+                    <tr key={m.month} className={m.trades === 0 && m.noTradeTotalDays === 0 && m.zeroTradeDays === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
                       <td className="py-2 font-medium">{m.month}</td>
                       <td className="py-2 text-right">{m.trades}</td>
                       <td className="py-2 text-right text-emerald-400/90">{m.wins}</td>
                       <td className="py-2 text-right text-rose-400/90">{m.losses}</td>
                       <td className="py-2 text-right">{m.be}</td>
                       <td className="py-2 text-right text-slate-300">{m.zeroTradeDays}</td>
-                      <td className="py-2 text-right text-amber-300/90">{m.noTradeDays}</td>
+                      <td className="py-2 text-right text-amber-300/90">
+                        {m.noTradeDays}{m.noTradeTotalDays !== m.noTradeDays ? `/${m.noTradeTotalDays}` : ""}
+                      </td>
                       <td className="py-2 text-right">{m.trades ? `${fmt(m.wr, 1)}%` : "-"}</td>
                       <td className={`py-2 text-right font-semibold ${m.totalR > 0 ? "text-emerald-400" : m.totalR < 0 ? "text-rose-400" : ""}`}>
                         {m.trades ? `${m.totalR >= 0 ? "+" : ""}${fmt(m.totalR, 1)} R` : "-"}
@@ -1568,6 +1651,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     >
                       Wstaw święta CME {yearNum}
                     </button>
+                    {activeNoTradeList.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => clearNoTradeMonth(yearNum, noTradeMonth)}
+                        className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+                      >
+                        Wyczyść {noTradeMonth.slice(0, 3)}
+                      </button>
+                    )}
                   </div>
 
                   <div className="mb-2 text-[11px] text-slate-400">
