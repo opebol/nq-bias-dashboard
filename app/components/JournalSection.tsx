@@ -506,7 +506,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Błąd ładowania danych.");
 
-      // Serwer (Redis) jest źródłem prawdy — nawet jeśli noTradeDays jest puste {}
       const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
       writeLocalNoTradeMap(serverNoTrade);
 
@@ -528,7 +527,6 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         if (matchedType) setPSplit(String(matchedType.profitSplitPct));
       }
     } catch (e: unknown) {
-      // Fallback do localStorage tylko przy błędzie sieciowym
       const localNoTrade = readLocalNoTradeMap();
       setState((prev) => (prev ? { ...prev, noTradeDays: localNoTrade } : prev));
       setErr(e instanceof Error ? e.message : "Nie udało się połączyć z API.");
@@ -680,64 +678,67 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         : trades.filter((t) => Number(t.year) === dashYear);
     const todayKey = getTodayKeyPL();
 
-    const monthRows = yearsToCount.flatMap((y) =>
-      MONTHS.map((m, mIdx) => {
-        const mt = filteredTrades.filter(
-          (t) => Number(t.year) === y && normalizeMonth(t.month) === m
-        );
-        const mw = mt.filter((t) => t.outcome === "WIN").length;
-        const ml = mt.filter((t) => t.outcome === "LOSS").length;
-        const mbe = mt.filter((t) => t.outcome === "BE").length;
-        const mr = mt.reduce((s, t) => s + (Number(t.rr) || 0), 0);
+    const monthRows = yearsToCount
+      .flatMap((y) =>
+        MONTHS.map((m, mIdx) => {
+          const mt = filteredTrades.filter(
+            (t) => Number(t.year) === y && normalizeMonth(t.month) === m
+          );
+          const mw = mt.filter((t) => t.outcome === "WIN").length;
+          const ml = mt.filter((t) => t.outcome === "LOSS").length;
+          const mbe = mt.filter((t) => t.outcome === "BE").length;
+          const mr = mt.reduce((s, t) => s + (Number(t.rr) || 0), 0);
 
-        const excludedAll = new Set(
-          (noTradeDays[noTradeKey(y, m)] || []).map((d) => Number(d))
-        );
-        const tradedDaysSet = new Set(
-          sourceTrades
-            .filter((t) => Number(t.year) === y && normalizeMonth(t.month) === m)
-            .map((t) => parseDayNumber(t.day))
-            .filter((n) => n > 0)
-        );
+          const excludedAll = new Set(
+            (noTradeDays[noTradeKey(y, m)] || []).map((d) => Number(d))
+          );
+          const tradedDaysSet = new Set(
+            sourceTrades
+              .filter((t) => Number(t.year) === y && normalizeMonth(t.month) === m)
+              .map((t) => parseDayNumber(t.day))
+              .filter((n) => n > 0)
+          );
 
-        const hasActivityInMonth = tradedDaysSet.size > 0 || excludedAll.size > 0;
-        const cutoffDay = getCutoffDayForMonth(y, mIdx, todayKey);
+          const hasActivityInMonth = tradedDaysSet.size > 0 || excludedAll.size > 0;
+          const cutoffDay = getCutoffDayForMonth(y, mIdx, todayKey);
 
-        let noTradeElapsedCount = 0;
-        let zeroTradeDaysCount = 0;
+          let noTradeElapsedCount = 0;
+          let zeroTradeDaysCount = 0;
 
-        if (cutoffDay > 0) {
-          for (let d = 1; d <= cutoffDay; d++) {
-            if (!isWeekdayDate(y, mIdx, d)) continue;
-            if (excludedAll.has(d)) {
-              noTradeElapsedCount += 1;
-              continue;
-            }
-            if (!hasActivityInMonth) continue;
-            if (!tradedDaysSet.has(d)) {
-              zeroTradeDaysCount += 1;
+          if (cutoffDay > 0) {
+            for (let d = 1; d <= cutoffDay; d++) {
+              if (!isWeekdayDate(y, mIdx, d)) continue;
+              if (excludedAll.has(d)) {
+                noTradeElapsedCount += 1;
+                continue;
+              }
+              if (!hasActivityInMonth) continue;
+              if (!tradedDaysSet.has(d)) {
+                zeroTradeDaysCount += 1;
+              }
             }
           }
-        }
 
-        return {
-          key: `${y}-${m}`,
-          year: y,
-          month: m,
-          label: `${m} ${y}`,
-          trades: mt.length,
-          wins: mw,
-          losses: ml,
-          be: mbe,
-          wr: mw + ml > 0 ? (mw / (mw + ml)) * 100 : 0,
-          totalR: mr,
-          avgR: mt.length > 0 ? mr / mt.length : 0,
-          noTradeDays: noTradeElapsedCount,
-          zeroTradeDays: zeroTradeDaysCount,
-          hasActivity: mt.length > 0 || noTradeElapsedCount > 0 || zeroTradeDaysCount > 0,
-        };
-      })
-    );
+          return {
+            key: `${y}-${m}`,
+            year: y,
+            monthIdx: mIdx,
+            month: m,
+            label: `${m} ${y}`,
+            trades: mt.length,
+            wins: mw,
+            losses: ml,
+            be: mbe,
+            wr: mw + ml > 0 ? (mw / (mw + ml)) * 100 : 0,
+            totalR: mr,
+            avgR: mt.length > 0 ? mr / mt.length : 0,
+            noTradeDays: noTradeElapsedCount,
+            zeroTradeDays: zeroTradeDaysCount,
+            hasActivity: mt.length > 0 || noTradeElapsedCount > 0 || zeroTradeDaysCount > 0,
+          };
+        })
+      )
+      .sort((a, b) => (b.year !== a.year ? b.year - a.year : b.monthIdx - a.monthIdx));
 
     const totalZeroTradeDays = monthRows.reduce((s, m) => s + m.zeroTradeDays, 0);
     const totalNoTradeDays = monthRows.reduce((s, m) => s + m.noTradeDays, 0);
@@ -797,6 +798,34 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     if (!acc) return;
     const typeCfg = state.accountTypes.find((at) => at.name === acc.accountType);
     if (typeCfg) setPSplit(String(typeCfg.profitSplitPct));
+  }
+
+  function toggleNoTradeCalendarDay(year: 2026 | 2027, month: string, dayNum: number) {
+    if (!state) return;
+    const mIdx = monthIndex(month);
+    if (!isWeekdayDate(year, mIdx, dayNum)) return;
+    const key = noTradeKey(year, month);
+    const current = new Set(noTradeDays[key] || []);
+    const dayStr = String(dayNum);
+    const exists = current.has(dayStr);
+    if (exists) {
+      current.delete(dayStr);
+    } else {
+      current.add(dayStr);
+    }
+    const sorted = Array.from(current).sort((a, b) => Number(a) - Number(b));
+    const nextMap = { ...noTradeDays };
+    if (sorted.length === 0) {
+      delete nextMap[key];
+    } else {
+      nextMap[key] = sorted;
+    }
+    saveState(
+      { ...state, noTradeDays: nextMap },
+      exists
+        ? `Usunięto no-trade day: ${month} ${dayNum}`
+        : `Zaznaczono no-trade day: ${month} ${dayNum}`
+    );
   }
 
   function addNoTradeDay(year: 2026 | 2027) {
@@ -1549,10 +1578,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           .sort((a, b) => compareTradesDesc(a.t, b.t, a.idx, b.idx))
           .map(({ t }) => t);
 
-        const activeNoTradeList = noTradeDays[noTradeKey(yearNum, noTradeMonth)] || [];
+        const activeNoTradeSet = new Set(noTradeDays[noTradeKey(yearNum, noTradeMonth)] || []);
+        const activeNoTradeList = Array.from(activeNoTradeSet);
         const yearNoTradeEntries = MONTHS.flatMap((m) =>
           (noTradeDays[noTradeKey(yearNum, m)] || []).map((d) => ({ month: m, day: d }))
         );
+        const calMonthIdx = monthIndex(noTradeMonth);
+        const calTotalDays = daysInMonthUtc(yearNum, calMonthIdx);
+        const calDays = Array.from({ length: calTotalDays }, (_, idx) => idx + 1);
 
         return (
           <div className="space-y-3.5 sm:space-y-4">
@@ -1644,6 +1677,41 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     )}
                   </div>
 
+                  {/* Kalendarz dni no-trade z wyraźnym żółtym zaznaczeniem */}
+                  <div className="mb-3 rounded-xl border border-white/10 bg-[#0e1420]/70 p-2.5">
+                    <div className="mb-2 flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-amber-200">
+                        Kalendarz no-trade — {noTradeMonth} {yearNum}
+                      </span>
+                      <span className="text-slate-400">
+                        Żółte = brak trade&apos;ów / święto (kliknij, aby przełączyć)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-7 gap-1.5 text-center text-[11px]">
+                      {calDays.map((d) => {
+                        const weekday = isWeekdayDate(yearNum, calMonthIdx, d);
+                        const isMarked = activeNoTradeSet.has(String(d));
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            disabled={!weekday || saving}
+                            onClick={() => toggleNoTradeCalendarDay(yearNum, noTradeMonth, d)}
+                            className={`rounded-lg border py-1.5 font-semibold transition ${
+                              isMarked
+                                ? "border-amber-300 bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/50"
+                                : weekday
+                                ? "border-white/10 bg-[#070b12] text-slate-300 hover:border-amber-400/40 hover:text-amber-200"
+                                : "border-white/5 bg-white/[0.02] text-slate-600 cursor-not-allowed"
+                            }`}
+                          >
+                            {d}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="mb-2 text-[11px] text-slate-400">
                     Wybrany miesiąc ({noTradeMonth}):{" "}
                     <strong className="text-amber-200">{activeNoTradeList.join(", ") || "brak"}</strong>
@@ -1654,7 +1722,11 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       yearNoTradeEntries.map(({ month, day }) => (
                         <span
                           key={`${month}-${day}`}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                            day === "1"
+                              ? "border-amber-300 bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/40"
+                              : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                          }`}
                         >
                           {month.slice(0, 3)} {day}
                           <button
