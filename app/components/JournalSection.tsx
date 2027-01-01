@@ -160,6 +160,13 @@ function getTodayKeyPL(): string {
   });
 }
 
+function isMonthRevealedForNoTrade(year: number, monthIdx: number, todayKey: string): boolean {
+  const [curYear, curMonth1Based] = todayKey.split("-").map(Number);
+  if (year < curYear) return true;
+  if (year === curYear) return monthIdx + 1 <= curMonth1Based;
+  return false;
+}
+
 function normalizeMonth(month: string): string {
   const idx = MONTHS.findIndex((m) => m.toLowerCase() === String(month || "").trim().toLowerCase());
   return idx >= 0 ? MONTHS[idx] : "January";
@@ -436,7 +443,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [trueMode, setTrueMode] = useState<boolean>(false);
   const [payoutYear, setPayoutYear] = useState<2026 | 2027>(2026);
 
-  const [tMonth, setTMonth] = useState("December");
+  const [tMonth, setTMonth] = useState("January");
   const [tDay, setTDay] = useState(String(new Date().getDate()));
   const [tSetup, setTSetup] = useState<string>(SPREADSHEET_SETUPS[0]);
   const [tRr, setTRr] = useState("3");
@@ -455,7 +462,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState({
-    month: "December", day: "", setup: "bpr", rr: "0", notes: "",
+    month: "January", day: "", setup: "bpr", rr: "0", notes: "",
   });
 
   const [pAccountId, setPAccountId] = useState("");
@@ -492,7 +499,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     id: "", accountType: "50K Eval / PA", consistencyLimitPct: "30", profit: "0", maxDailyProfit: "0", payouts: "0",
   });
 
-  const [aiYear, setAiYear] = useState<"ALL" | 2026 | 2027>(2026);
+  const [aiYear, setAiYear] = useState<"ALL" | 2026 | 2027>(2027);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<MistakeAnalysis | null>(null);
   const [aiMeta, setAiMeta] = useState<string | null>(null);
@@ -1259,6 +1266,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
   const previewRr = parseFloat(tRr.replace(",", "."));
   const previewOutcome = rrToOutcome(Number.isFinite(previewRr) ? previewRr : 0);
+  const todayKeyPL = getTodayKeyPL();
 
   return (
     <div className="w-full min-w-0 space-y-3.5 sm:space-y-4">
@@ -1580,10 +1588,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
         const activeNoTradeSet = new Set(noTradeDays[noTradeKey(yearNum, noTradeMonth)] || []);
         const activeNoTradeList = Array.from(activeNoTradeSet);
-        const yearNoTradeEntries = MONTHS.flatMap((m) =>
-          (noTradeDays[noTradeKey(yearNum, m)] || []).map((d) => ({ month: m, day: d }))
+        const yearNoTradeEntries = MONTHS.flatMap((m, mIdx) =>
+          (noTradeDays[noTradeKey(yearNum, m)] || []).map((d) => ({
+            month: m,
+            monthIdx: mIdx,
+            day: d,
+            revealed: isMonthRevealedForNoTrade(yearNum, mIdx, todayKeyPL),
+          }))
         );
         const calMonthIdx = monthIndex(noTradeMonth);
+        const calMonthRevealed = isMonthRevealedForNoTrade(yearNum, calMonthIdx, todayKeyPL);
         const calTotalDays = daysInMonthUtc(yearNum, calMonthIdx);
         const calDays = Array.from({ length: calTotalDays }, (_, idx) => idx + 1);
 
@@ -1677,20 +1691,22 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     )}
                   </div>
 
-                  {/* Kalendarz dni no-trade z wyraźnym żółtym zaznaczeniem */}
+                  {/* Kalendarz dni no-trade: żółte dla miesięcy historycznych i bieżącego; przyszłe ukryte do startu miesiąca */}
                   <div className="mb-3 rounded-xl border border-white/10 bg-[#0e1420]/70 p-2.5">
-                    <div className="mb-2 flex items-center justify-between text-[11px]">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[11px]">
                       <span className="font-semibold text-amber-200">
                         Kalendarz no-trade — {noTradeMonth} {yearNum}
                       </span>
                       <span className="text-slate-400">
-                        Żółte = brak trade&apos;ów / święto (kliknij, aby przełączyć)
+                        {calMonthRevealed
+                          ? "Żółte = dni bez trade'ów / święta (kliknij, aby przełączyć)"
+                          : "Przyszły miesiąc — podświetlenie pojawi się po rozpoczęciu miesiąca"}
                       </span>
                     </div>
                     <div className="grid grid-cols-7 gap-1.5 text-center text-[11px]">
                       {calDays.map((d) => {
                         const weekday = isWeekdayDate(yearNum, calMonthIdx, d);
-                        const isMarked = activeNoTradeSet.has(String(d));
+                        const isMarked = calMonthRevealed && activeNoTradeSet.has(String(d));
                         return (
                           <button
                             key={d}
@@ -1702,7 +1718,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                                 ? "border-amber-300 bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/50"
                                 : weekday
                                 ? "border-white/10 bg-[#070b12] text-slate-300 hover:border-amber-400/40 hover:text-amber-200"
-                                : "border-white/5 bg-white/[0.02] text-slate-600 cursor-not-allowed"
+                                : "cursor-not-allowed border-white/5 bg-white/[0.02] text-slate-600"
                             }`}
                           >
                             {d}
@@ -1714,21 +1730,28 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
                   <div className="mb-2 text-[11px] text-slate-400">
                     Wybrany miesiąc ({noTradeMonth}):{" "}
-                    <strong className="text-amber-200">{activeNoTradeList.join(", ") || "brak"}</strong>
+                    <strong className="text-amber-200">
+                      {calMonthRevealed
+                        ? activeNoTradeList.join(", ") || "brak"
+                        : "ukryte do startu miesiąca"}
+                    </strong>
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
                     {yearNoTradeEntries.length > 0 ? (
-                      yearNoTradeEntries.map(({ month, day }) => (
+                      yearNoTradeEntries.map(({ month, day, revealed }) => (
                         <span
                           key={`${month}-${day}`}
                           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                            day === "1"
-                              ? "border-amber-300 bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/40"
-                              : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                            revealed
+                              ? day === "1"
+                                ? "border-amber-300 bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/40"
+                                : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                              : "border-white/10 bg-[#0e1420] text-slate-500"
                           }`}
                         >
                           {month.slice(0, 3)} {day}
+                          {!revealed && <span className="text-[9px] uppercase">przyszły</span>}
                           <button
                             type="button"
                             onClick={() => removeNoTradeDay(yearNum, month, day)}
