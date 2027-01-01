@@ -101,6 +101,31 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
+const PRESET_BANK_HOLIDAYS: Record<2026 | 2027, Array<{ month: string; day: string }>> = {
+  2026: [
+    { month: "January", day: "1" },
+    { month: "January", day: "19" },
+    { month: "April", day: "3" },
+    { month: "May", day: "25" },
+    { month: "June", day: "19" },
+    { month: "July", day: "3" },
+    { month: "September", day: "7" },
+    { month: "November", day: "26" },
+    { month: "December", day: "25" },
+  ],
+  2027: [
+    { month: "January", day: "1" },
+    { month: "January", day: "18" },
+    { month: "March", day: "26" },
+    { month: "May", day: "31" },
+    { month: "June", day: "18" },
+    { month: "July", day: "5" },
+    { month: "September", day: "6" },
+    { month: "November", day: "25" },
+    { month: "December", day: "24" },
+  ],
+};
+
 const CARD =
   "w-full min-w-0 rounded-2xl border border-white/10 bg-[#0e1420]/90 p-3.5 shadow-lg shadow-black/20 backdrop-blur-sm sm:p-5";
 const SUBCARD =
@@ -143,17 +168,28 @@ function noTradeKey(year: number, month: string): string {
   return `${year}-${month}`;
 }
 
+function daysInMonth(year: number, monthIdx: number): number {
+  return new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+}
+
 function isWeekdayDate(year: number, monthIdx: number, day: number): boolean {
-  const dt = new Date(Date.UTC(year, monthIdx, day));
-  if (
-    dt.getUTCFullYear() !== year ||
-    dt.getUTCMonth() !== monthIdx ||
-    dt.getUTCDate() !== day
-  ) {
-    return false;
-  }
-  const dow = dt.getUTCDay();
+  const maxD = daysInMonth(year, monthIdx);
+  if (day < 1 || day > maxD) return false;
+  const dow = new Date(Date.UTC(year, monthIdx, day)).getUTCDay();
   return dow !== 0 && dow !== 6;
+}
+
+function getCutoffDayForMonth(year: number, monthIdx: number, now = new Date()): number {
+  const curYear = now.getFullYear();
+  const curMonth = now.getMonth();
+  const curDay = now.getDate();
+
+  if (year > curYear) return 0;
+  if (year === curYear) {
+    if (monthIdx > curMonth) return 0;
+    if (monthIdx === curMonth) return curDay;
+  }
+  return daysInMonth(year, monthIdx);
 }
 
 function compareTradesDesc(a: TradeEntry, b: TradeEntry, indexA: number, indexB: number): number {
@@ -551,11 +587,13 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       setupMap.set(key, prev);
     }
 
-    const yearsToCount: number[] = dashYear === "ALL" ? [2026, 2027] : [dashYear];
+    const yearsToCount: Array<2026 | 2027> = dashYear === "ALL" ? [2026, 2027] : [dashYear];
     const sourceTrades =
       dashYear === "ALL"
         ? trades
         : trades.filter((t) => Number(t.year) === dashYear);
+
+    const now = new Date();
 
     const monthRows = MONTHS.map((m, mIdx) => {
       const mt = filteredTrades.filter((t) => t.month.toLowerCase() === m.toLowerCase());
@@ -568,19 +606,24 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       let zeroTradeDaysCount = 0;
 
       for (const y of yearsToCount) {
+        const cutoffDay = getCutoffDayForMonth(y, mIdx, now);
         const excludedSet = new Set(
-          (noTradeDays[noTradeKey(y, m)] || []).map((d) => parseDayNumber(d)).filter((n) => n > 0)
+          (noTradeDays[noTradeKey(y, m)] || [])
+            .map((d) => parseDayNumber(d))
+            .filter((n) => n > 0 && isWeekdayDate(y, mIdx, n))
         );
         noTradeCount += excludedSet.size;
+
+        if (cutoffDay <= 0) continue;
 
         const tradedDaysSet = new Set(
           sourceTrades
             .filter((t) => Number(t.year) === y && t.month.toLowerCase() === m.toLowerCase())
             .map((t) => parseDayNumber(t.day))
-            .filter((n) => n > 0)
+            .filter((n) => n > 0 && n <= cutoffDay)
         );
 
-        for (let d = 1; d <= 31; d++) {
+        for (let d = 1; d <= cutoffDay; d++) {
           if (!isWeekdayDate(y, mIdx, d)) continue;
           if (excludedSet.has(d)) continue;
           if (!tradedDaysSet.has(d)) {
@@ -661,13 +704,9 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   function addNoTradeDay(year: 2026 | 2027) {
     if (!state) return;
     const dayNum = parseDayNumber(noTradeDayInput);
-    if (!dayNum || dayNum < 1 || dayNum > 31) {
-      setErr("Podaj poprawny numer dnia (1–31).");
-      return;
-    }
     const mIdx = monthIndex(noTradeMonth);
-    if (!isWeekdayDate(year, mIdx, dayNum)) {
-      setErr("Weekend (Sb/Nd) nie jest liczony jako dzień roboczy.");
+    if (!dayNum || !isWeekdayDate(year, mIdx, dayNum)) {
+      setErr("Podaj poprawny dzień roboczy (Pn–Pt) dla wybranego miesiąca.");
       return;
     }
     const key = noTradeKey(year, noTradeMonth);
@@ -679,6 +718,24 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     saveState(
       { ...state, noTradeDays: nextMap },
       `Dodano no-trade day: ${noTradeMonth} ${dayNum}`
+    );
+  }
+
+  function applyPresetHolidays(year: 2026 | 2027) {
+    if (!state) return;
+    const nextMap: Record<string, string[]> = { ...noTradeDays };
+    for (const item of PRESET_BANK_HOLIDAYS[year]) {
+      const mIdx = monthIndex(item.month);
+      const dayNum = parseDayNumber(item.day);
+      if (!isWeekdayDate(year, mIdx, dayNum)) continue;
+      const key = noTradeKey(year, item.month);
+      const set = new Set(nextMap[key] || []);
+      set.add(String(dayNum));
+      nextMap[key] = Array.from(set).sort((a, b) => Number(a) - Number(b));
+    }
+    saveState(
+      { ...state, noTradeDays: nextMap },
+      `Załadowano bank holidays CME/USD dla ${year}`
     );
   }
 
@@ -1303,7 +1360,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
             <div className="space-y-2 md:hidden">
               {stats.monthRows
-                .filter((m) => m.trades > 0 || m.noTradeDays > 0)
+                .filter((m) => m.trades > 0 || m.noTradeDays > 0 || m.zeroTradeDays > 0)
                 .map((m) => (
                   <div key={m.month} className={`${SUBCARD} flex items-center justify-between gap-2`}>
                     <div>
@@ -1320,8 +1377,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     </div>
                   </div>
                 ))}
-              {stats.monthRows.every((m) => m.trades === 0 && m.noTradeDays === 0) && (
-                <div className="text-xs text-slate-500">Brak trade&apos;ów w tym okresie.</div>
+              {stats.monthRows.every((m) => m.trades === 0 && m.noTradeDays === 0 && m.zeroTradeDays === 0) && (
+                <div className="text-xs text-slate-500">Brak danych w tym okresie.</div>
               )}
             </div>
 
@@ -1343,7 +1400,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {stats.monthRows.map((m) => (
-                    <tr key={m.month} className={m.trades === 0 && m.noTradeDays === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
+                    <tr key={m.month} className={m.trades === 0 && m.noTradeDays === 0 && m.zeroTradeDays === 0 ? "text-slate-600" : "text-slate-200 hover:bg-white/[0.03]"}>
                       <td className="py-2 font-medium">{m.month}</td>
                       <td className="py-2 text-right">{m.trades}</td>
                       <td className="py-2 text-right text-emerald-400/90">{m.wins}</td>
@@ -1423,7 +1480,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
               {showNoTradeManager && (
                 <div className={`${SUBCARD} mb-4 border-amber-500/25`}>
-                  <div className="mb-2.5 flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <div className="mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
                     <label className="block sm:w-44">
                       <span className={LABEL}>Miesiąc</span>
                       <select
@@ -1437,7 +1494,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       </select>
                     </label>
                     <label className="block sm:w-28">
-                      <span className={LABEL}>Dzień (1–31)</span>
+                      <span className={LABEL}>Dzień (Pn–Pt)</span>
                       <input
                         value={noTradeDayInput}
                         onChange={(e) => setNoTradeDayInput(e.target.value)}
@@ -1452,6 +1509,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
                     >
                       + Dodaj no-trade
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => applyPresetHolidays(yearNum)}
+                      className="rounded-xl border border-amber-400/35 bg-[#0e1420] px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/15 disabled:opacity-50"
+                    >
+                      Wstaw święta CME {yearNum}
                     </button>
                   </div>
 
