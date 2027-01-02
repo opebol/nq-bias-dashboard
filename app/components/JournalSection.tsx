@@ -316,7 +316,7 @@ function buildAccountAlert(
       alerts.push(`⚠️ ${ratio.toFixed(0)}% > ${consLimit}%`);
     }
   }
-  if (flagAfterPayouts > 0 && payouts >= flagAfterPayouts) {
+  if (flagAfterPayouts > 1 && payouts === flagAfterPayouts - 1) {
     alerts.push(`🚩 ${payouts}/${flagAfterPayouts} payouts`);
   }
   return alerts.length > 0 ? alerts.join(" • ") : "OK";
@@ -2268,7 +2268,7 @@ export default function JournalSection({
                           <div className="min-w-0">
                             <div className="truncate text-xs font-bold text-white">{at.name}</div>
                             <div className="text-[11px] text-slate-400">
-                              Split {at.profitSplitPct}% • Flag {at.flagAfterPayouts > 0 ? at.flagAfterPayouts : "OFF"} • Cons {at.consistencyLimitPct}%
+                              Split {at.profitSplitPct}% • Flag {at.flagAfterPayouts > 1 ? `1 przed ${at.flagAfterPayouts}` : "OFF"} • Cons {at.consistencyLimitPct}%
                             </div>
                           </div>
                           <div className="flex shrink-0 gap-3 text-[11px]">
@@ -2323,7 +2323,7 @@ export default function JournalSection({
                   const c = calcConsistency(a, state?.accountTypes || []);
                   const typeCfg = (state?.accountTypes || []).find((at) => at.name === a.accountType);
                   const flagAfter = Math.max(0, Number(typeCfg?.flagAfterPayouts ?? 0));
-                  const payoutFlagged = flagAfter > 0 && a.payouts >= flagAfter;
+                  const payoutFlagged = flagAfter > 1 && a.payouts === flagAfter - 1;
                   const fillPct = Math.min(100, Math.max(0, c.pct));
                   const limitPos = Math.min(100, Math.max(0, c.limit));
                   return (
