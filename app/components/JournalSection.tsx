@@ -442,7 +442,13 @@ function EquityChart({ points }: { points: { label: string; value: number }[] })
   );
 }
 
-export default function JournalSection({ activeTab }: { activeTab: JournalTab }) {
+export default function JournalSection({
+  activeTab,
+  onJournalUpdated,
+}: {
+  activeTab: JournalTab;
+  onJournalUpdated?: (nextState: JournalState) => void;
+}) {
   const [state, setState] = useState<JournalState | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -544,6 +550,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         payouts: filterPayouts2027(json.payouts),
       };
       setState(normalized);
+      onJournalUpdated?.(normalized);
 
       const tax = String(normalized.defaultTaxRatePct ?? 19);
       setPTax(tax);
@@ -588,11 +595,13 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
       writeLocalNoTradeMap(serverNoTrade);
 
-      setState({
+      const nextServerState: JournalState = {
         ...json,
         noTradeDays: serverNoTrade,
         payouts: filterPayouts2027(json.payouts),
-      });
+      };
+      setState(nextServerState);
+      onJournalUpdated?.(nextServerState);
 
       if (toast) {
         setMsg(toast);
@@ -619,11 +628,13 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       if (!res.ok) throw new Error(json.error || "Błąd przywracania seeda.");
       const serverNoTrade = normalizeNoTradeMap(json.noTradeDays);
       writeLocalNoTradeMap(serverNoTrade);
-      setState({
+      const nextServerState: JournalState = {
         ...json,
         noTradeDays: serverNoTrade,
         payouts: filterPayouts2027(json.payouts),
-      });
+      };
+      setState(nextServerState);
+      onJournalUpdated?.(nextServerState);
       setMsg("Przywrócono trade'y z journalSeed.ts");
       setTimeout(() => setMsg(null), 2500);
     } catch (e: unknown) {
