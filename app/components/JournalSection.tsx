@@ -92,10 +92,11 @@ type MistakeAnalysis = {
   nextSessionRules: string[];
 };
 
-export type JournalTab = "dashboard" | "2026" | "2027" | "payouts" | "ai";
+export type JournalTab = "dashboard" | "trades" | "payouts" | "ai";
 
 const DAILY_CAP_R = 5;
 const NOTRADE_STORAGE_KEY = "mnq_journal_notrade_v1";
+const PAYOUT_YEAR = "2027";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -158,6 +159,11 @@ function getTodayKeyPL(): string {
   return new Date().toLocaleDateString("sv-SE", {
     timeZone: "Europe/Warsaw",
   });
+}
+
+function getDefaultPayoutDate2027(): string {
+  const today = getTodayKeyPL();
+  return today.startsWith(`${PAYOUT_YEAR}-`) ? today : `${PAYOUT_YEAR}-01-02`;
 }
 
 function isMonthRevealedForNoTrade(year: number, monthIdx: number, todayKey: string): boolean {
@@ -233,6 +239,11 @@ function normalizeNoTradeMap(raw: unknown): Record<string, string[]> {
     }
   }
   return out;
+}
+
+function filterPayouts2027(payouts: PayoutEntry[] | undefined): PayoutEntry[] {
+  if (!Array.isArray(payouts)) return [];
+  return payouts.filter((p) => p.date?.startsWith(`${PAYOUT_YEAR}-`));
 }
 
 function readLocalNoTradeMap(): Record<string, string[]> {
@@ -441,7 +452,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
   const [dashYear, setDashYear] = useState<"ALL" | 2026 | 2027>("ALL");
   const [trueMode, setTrueMode] = useState<boolean>(false);
-  const [payoutYear, setPayoutYear] = useState<2026 | 2027>(2026);
+  const [tradeYear, setTradeYear] = useState<2026 | 2027>(2027);
 
   const [tMonth, setTMonth] = useState("January");
   const [tDay, setTDay] = useState(String(new Date().getDate()));
@@ -462,11 +473,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState({
-    month: "January", day: "", setup: "bpr", rr: "0", notes: "",
+    year: 2027 as 2026 | 2027,
+    month: "January",
+    day: "",
+    setup: "bpr",
+    rr: "0",
+    notes: "",
   });
 
   const [pAccountId, setPAccountId] = useState("");
-  const [pDate, setPDate] = useState(getTodayKeyPL());
+  const [pDate, setPDate] = useState(getDefaultPayoutDate2027());
   const [pGross, setPGross] = useState("");
   const [pSplit, setPSplit] = useState("90");
   const [pRate, setPRate] = useState("4.00");
@@ -474,7 +490,13 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   const [pInvoice, setPInvoice] = useState("");
   const [editingPayoutId, setEditingPayoutId] = useState<string | null>(null);
   const [payoutDraft, setPayoutDraft] = useState({
-    accountId: "", date: "", grossUsd: "", profitSplitPct: "90", usdPlnRate: "4.00", taxRatePct: "19", invoice: "",
+    accountId: "",
+    date: getDefaultPayoutDate2027(),
+    grossUsd: "",
+    profitSplitPct: "90",
+    usdPlnRate: "4.00",
+    taxRatePct: "19",
+    invoice: "",
   });
 
   const [defaultTaxInput, setDefaultTaxInput] = useState("19");
@@ -519,6 +541,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       const normalized: JournalState = {
         ...json,
         noTradeDays: serverNoTrade,
+        payouts: filterPayouts2027(json.payouts),
       };
       setState(normalized);
 
@@ -549,6 +572,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     const normalizedNext: JournalState = {
       ...next,
       noTradeDays: normalizeNoTradeMap(next.noTradeDays),
+      payouts: filterPayouts2027(next.payouts),
     };
     writeLocalNoTradeMap(normalizedNext.noTradeDays || {});
 
@@ -567,6 +591,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       setState({
         ...json,
         noTradeDays: serverNoTrade,
+        payouts: filterPayouts2027(json.payouts),
       });
 
       if (toast) {
@@ -597,6 +622,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       setState({
         ...json,
         noTradeDays: serverNoTrade,
+        payouts: filterPayouts2027(json.payouts),
       });
       setMsg("Przywrócono trade'y z journalSeed.ts");
       setTimeout(() => setMsg(null), 2500);
@@ -760,8 +786,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   }, [filteredTrades, trades, dashYear, noTradeDays]);
 
   const payoutRows = useMemo(() => {
-    return (state?.payouts || [])
-      .filter((p) => p.date?.startsWith(String(payoutYear)))
+    return filterPayouts2027(state?.payouts)
       .slice()
       .sort((a, b) => b.date.localeCompare(a.date))
       .map((p) => {
@@ -772,7 +797,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         const finalPln = sharePln - sharePln * (p.taxRatePct / 100);
         return { ...p, shareUsd, taxUsd, finalUsd, finalPln };
       });
-  }, [state?.payouts, payoutYear]);
+  }, [state?.payouts]);
 
   const payoutTotals = useMemo(() => {
     return payoutRows.reduce(
@@ -931,18 +956,28 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     const parsedRr = parseFloat(tRr.replace(",", "."));
     const rr = Number.isFinite(parsedRr) ? parsedRr : 0;
     const entry: TradeEntry = {
-      id: uid(), year, month: normalizeMonth(tMonth), day: tDay.trim(),
-      setup: tSetup, rr, outcome: rrToOutcome(rr), notes: tNotes.trim(),
+      id: uid(),
+      year,
+      month: normalizeMonth(tMonth),
+      day: tDay.trim(),
+      setup: tSetup,
+      rr,
+      outcome: rrToOutcome(rr),
+      notes: tNotes.trim(),
     };
-    saveState({ ...state, setups: setupList, trades: [...state.trades, entry] }, "Trade dodany");
+    saveState({ ...state, setups: setupList, trades: [...state.trades, entry] }, `Trade dodany (${year})`);
     setTNotes("");
   }
 
   function startEdit(t: TradeEntry) {
     setEditingId(t.id);
     setEditDraft({
-      month: normalizeMonth(t.month), day: t.day || "", setup: t.setup.toLowerCase(),
-      rr: String(t.rr), notes: t.notes || "",
+      year: t.year,
+      month: normalizeMonth(t.month),
+      day: t.day || "",
+      setup: t.setup.toLowerCase(),
+      rr: String(t.rr),
+      notes: t.notes || "",
     });
   }
 
@@ -954,6 +989,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
       t.id === id
         ? {
             ...t,
+            year: editDraft.year,
             month: normalizeMonth(editDraft.month),
             day: editDraft.day.trim(),
             setup: editDraft.setup,
@@ -975,7 +1011,11 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
   function exportJson() {
     if (!state) return;
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const payload: JournalState = {
+      ...state,
+      payouts: filterPayouts2027(state.payouts),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -999,7 +1039,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           noTradeDays: normalizeNoTradeMap(parsed.noTradeDays),
           accountTypes: Array.isArray(parsed.accountTypes) ? parsed.accountTypes : [],
           accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
-          payouts: Array.isArray(parsed.payouts) ? parsed.payouts : [],
+          payouts: filterPayouts2027(parsed.payouts),
           trades: parsed.trades,
           updatedAt: new Date().toISOString(),
         },
@@ -1132,7 +1172,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           }
         : a
     );
-    const nextPayouts = state.payouts.map((p) =>
+    const nextPayouts = filterPayouts2027(state.payouts).map((p) =>
       p.accountId === originalId ? { ...p, accountId: nextId } : p
     );
     if (pAccountId === originalId) setPAccountId(nextId);
@@ -1152,17 +1192,21 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     if (!state) return;
     const grossUsd = parseFloat(pGross.replace(",", ".")) || 0;
     if (grossUsd <= 0) return;
+    const safeDate = pDate?.startsWith(`${PAYOUT_YEAR}-`) ? pDate : getDefaultPayoutDate2027();
     const entry: PayoutEntry = {
       id: uid(),
       accountId: pAccountId || state.accounts[0]?.id || "ACC-1",
-      date: pDate,
+      date: safeDate,
       grossUsd,
       profitSplitPct: parseFloat(pSplit) || 90,
       usdPlnRate: parseFloat(pRate.replace(",", ".")) || 4,
       taxRatePct: parseFloat(pTax) || state.defaultTaxRatePct,
       invoice: pInvoice.trim(),
     };
-    saveState({ ...state, payouts: [entry, ...state.payouts] }, "Payout dodany");
+    saveState(
+      { ...state, payouts: [entry, ...filterPayouts2027(state.payouts)] },
+      "Payout 2027 dodany"
+    );
     setPGross("");
     setPInvoice("");
   }
@@ -1171,7 +1215,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
     setEditingPayoutId(p.id);
     setPayoutDraft({
       accountId: p.accountId,
-      date: p.date,
+      date: p.date?.startsWith(`${PAYOUT_YEAR}-`) ? p.date : getDefaultPayoutDate2027(),
       grossUsd: String(p.grossUsd),
       profitSplitPct: String(p.profitSplitPct),
       usdPlnRate: String(p.usdPlnRate),
@@ -1182,12 +1226,15 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
 
   function saveEditPayout(id: string) {
     if (!state) return;
-    const nextPayouts = state.payouts.map((p) =>
+    const safeDate = payoutDraft.date?.startsWith(`${PAYOUT_YEAR}-`)
+      ? payoutDraft.date
+      : getDefaultPayoutDate2027();
+    const nextPayouts = filterPayouts2027(state.payouts).map((p) =>
       p.id === id
         ? {
             ...p,
             accountId: payoutDraft.accountId,
-            date: payoutDraft.date,
+            date: safeDate,
             grossUsd: parseFloat(payoutDraft.grossUsd.replace(",", ".")) || 0,
             profitSplitPct: parseFloat(payoutDraft.profitSplitPct.replace(",", ".")) || 90,
             usdPlnRate: parseFloat(payoutDraft.usdPlnRate.replace(",", ".")) || 4,
@@ -1203,7 +1250,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
   function deletePayout(id: string) {
     if (!state) return;
     if (editingPayoutId === id) setEditingPayoutId(null);
-    saveState({ ...state, payouts: state.payouts.filter((p) => p.id !== id) }, "Payout usunięty");
+    saveState(
+      { ...state, payouts: filterPayouts2027(state.payouts).filter((p) => p.id !== id) },
+      "Payout usunięty"
+    );
   }
 
   async function runAiAnalysis() {
@@ -1404,7 +1454,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           <section className={CARD}>
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
-                Prop Overview ({payoutYear})
+                Prop Overview ({PAYOUT_YEAR})
               </h3>
               <span className="text-[11px] text-slate-400">{payoutTotals.count} wypłat</span>
             </div>
@@ -1570,11 +1620,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
         </div>
       )}
 
-      {(activeTab === "2026" || activeTab === "2027") && (() => {
-        const yearNum: 2026 | 2027 = activeTab === "2026" ? 2026 : 2027;
+      {activeTab === "trades" && (() => {
         const yearTrades = trades
           .map((t, idx) => ({ t, idx }))
-          .filter(({ t }) => Number(t.year) === yearNum)
+          .filter(({ t }) => Number(t.year) === tradeYear)
           .filter(({ t }) => (filterMonth === "ALL" ? true : normalizeMonth(t.month) === filterMonth))
           .filter(({ t }) => (filterSetup === "ALL" ? true : t.setup.toLowerCase() === filterSetup.toLowerCase()))
           .filter(({ t }) => (filterOutcome === "ALL" ? true : t.outcome === filterOutcome))
@@ -1586,29 +1635,48 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
           .sort((a, b) => compareTradesDesc(a.t, b.t, a.idx, b.idx))
           .map(({ t }) => t);
 
-        const activeNoTradeSet = new Set(noTradeDays[noTradeKey(yearNum, noTradeMonth)] || []);
+        const activeNoTradeSet = new Set(noTradeDays[noTradeKey(tradeYear, noTradeMonth)] || []);
         const activeNoTradeList = Array.from(activeNoTradeSet);
         const yearNoTradeEntries = MONTHS.flatMap((m, mIdx) =>
-          (noTradeDays[noTradeKey(yearNum, m)] || []).map((d) => ({
+          (noTradeDays[noTradeKey(tradeYear, m)] || []).map((d) => ({
             month: m,
             monthIdx: mIdx,
             day: d,
-            revealed: isMonthRevealedForNoTrade(yearNum, mIdx, todayKeyPL),
+            revealed: isMonthRevealedForNoTrade(tradeYear, mIdx, todayKeyPL),
           }))
         );
         const calMonthIdx = monthIndex(noTradeMonth);
-        const calMonthRevealed = isMonthRevealedForNoTrade(yearNum, calMonthIdx, todayKeyPL);
-        const calTotalDays = daysInMonthUtc(yearNum, calMonthIdx);
+        const calMonthRevealed = isMonthRevealedForNoTrade(tradeYear, calMonthIdx, todayKeyPL);
+        const calTotalDays = daysInMonthUtc(tradeYear, calMonthIdx);
         const calDays = Array.from({ length: calTotalDays }, (_, idx) => idx + 1);
 
         return (
           <div className="space-y-3.5 sm:space-y-4">
             <section className={CARD}>
               <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-white sm:text-sm">
-                    Dodaj trade — {yearNum}
+                    Trades
                   </h2>
+                  <div className="inline-flex rounded-xl bg-[#070b12] p-0.5 text-xs ring-1 ring-white/10">
+                    {([2026, 2027] as const).map((y) => (
+                      <button
+                        key={y}
+                        type="button"
+                        onClick={() => {
+                          setTradeYear(y);
+                          setFilterMonth("ALL");
+                        }}
+                        className={`rounded-lg px-3 py-1 font-semibold transition ${
+                          tradeYear === y
+                            ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {y}
+                      </button>
+                    ))}
+                  </div>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                       previewOutcome === "WIN"
@@ -1666,7 +1734,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() => addNoTradeDay(yearNum)}
+                      onClick={() => addNoTradeDay(tradeYear)}
                       className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
                     >
                       + Dodaj no-trade
@@ -1674,16 +1742,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() => applyPresetHolidays(yearNum)}
+                      onClick={() => applyPresetHolidays(tradeYear)}
                       className="rounded-xl border border-amber-400/35 bg-[#0e1420] px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/15 disabled:opacity-50"
                     >
-                      Wstaw święta CME {yearNum}
+                      Wstaw święta CME {tradeYear}
                     </button>
                     {activeNoTradeList.length > 0 && (
                       <button
                         type="button"
                         disabled={saving}
-                        onClick={() => clearNoTradeMonth(yearNum, noTradeMonth)}
+                        onClick={() => clearNoTradeMonth(tradeYear, noTradeMonth)}
                         className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
                       >
                         Wyczyść {noTradeMonth.slice(0, 3)}
@@ -1691,11 +1759,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     )}
                   </div>
 
-                  {/* Kalendarz dni no-trade: żółte dla miesięcy historycznych i bieżącego; przyszłe ukryte do startu miesiąca */}
                   <div className="mb-3 rounded-xl border border-white/10 bg-[#0e1420]/70 p-2.5">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[11px]">
                       <span className="font-semibold text-amber-200">
-                        Kalendarz no-trade — {noTradeMonth} {yearNum}
+                        Kalendarz no-trade — {noTradeMonth} {tradeYear}
                       </span>
                       <span className="text-slate-400">
                         {calMonthRevealed
@@ -1705,14 +1772,14 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                     </div>
                     <div className="grid grid-cols-7 gap-1.5 text-center text-[11px]">
                       {calDays.map((d) => {
-                        const weekday = isWeekdayDate(yearNum, calMonthIdx, d);
+                        const weekday = isWeekdayDate(tradeYear, calMonthIdx, d);
                         const isMarked = calMonthRevealed && activeNoTradeSet.has(String(d));
                         return (
                           <button
                             key={d}
                             type="button"
                             disabled={!weekday || saving}
-                            onClick={() => toggleNoTradeCalendarDay(yearNum, noTradeMonth, d)}
+                            onClick={() => toggleNoTradeCalendarDay(tradeYear, noTradeMonth, d)}
                             className={`rounded-lg border py-1.5 font-semibold transition ${
                               isMarked
                                 ? "border-amber-300 bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/50"
@@ -1754,7 +1821,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                           {!revealed && <span className="text-[9px] uppercase">przyszły</span>}
                           <button
                             type="button"
-                            onClick={() => removeNoTradeDay(yearNum, month, day)}
+                            onClick={() => removeNoTradeDay(tradeYear, month, day)}
                             className="text-amber-300/80 hover:text-rose-400"
                           >
                             ×
@@ -1763,7 +1830,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       ))
                     ) : (
                       <span className="text-[11px] text-slate-500">
-                        Brak dni no-trade / bank holiday dla {yearNum}.
+                        Brak dni no-trade / bank holiday dla {tradeYear}.
                       </span>
                     )}
                   </div>
@@ -1807,7 +1874,22 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-6">
+                <label className="block">
+                  <span className={LABEL}>Rok</span>
+                  <select
+                    value={String(tradeYear)}
+                    onChange={(e) => {
+                      const nextY = Number(e.target.value) as 2026 | 2027;
+                      setTradeYear(nextY);
+                      setFilterMonth("ALL");
+                    }}
+                    className={INPUT}
+                  >
+                    <option value="2027">2027</option>
+                    <option value="2026">2026</option>
+                  </select>
+                </label>
                 <label className="block">
                   <span className={LABEL}>Miesiąc</span>
                   <select value={tMonth} onChange={(e) => setTMonth(e.target.value)} className={INPUT}>
@@ -1832,10 +1914,10 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => addTrade(yearNum)}
+                    onClick={() => addTrade(tradeYear)}
                     className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
                   >
-                    + Dodaj trade
+                    + Dodaj
                   </button>
                 </div>
               </div>
@@ -1854,7 +1936,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             <section className={CARD}>
               <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                  MNQ Journal — {yearNum} ({yearTrades.length})
+                  MNQ Trades — {tradeYear} ({yearTrades.length})
                 </h3>
                 <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                   <select value={filterMonth} onChange={(e) => setFilterMonth(e.target.value)} className={INPUT}>
@@ -1883,6 +1965,16 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       {isEditing ? (
                         <div className="space-y-2">
                           <div className="grid grid-cols-2 gap-2">
+                            <select
+                              value={String(editDraft.year)}
+                              onChange={(e) =>
+                                setEditDraft((d) => ({ ...d, year: Number(e.target.value) as 2026 | 2027 }))
+                              }
+                              className={INPUT}
+                            >
+                              <option value="2027">2027</option>
+                              <option value="2026">2026</option>
+                            </select>
                             <select value={editDraft.month} onChange={(e) => setEditDraft((d) => ({ ...d, month: e.target.value }))} className={INPUT}>
                               {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
                             </select>
@@ -1890,7 +1982,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                             <select value={editDraft.setup} onChange={(e) => setEditDraft((d) => ({ ...d, setup: e.target.value }))} className={`${INPUT} uppercase`}>
                               {setupList.map((s) => <option key={s} value={s} className="uppercase">{s}</option>)}
                             </select>
-                            <input value={editDraft.rr} onChange={(e) => setEditDraft((d) => ({ ...d, rr: e.target.value }))} className={INPUT} placeholder="RR" />
+                            <input value={editDraft.rr} onChange={(e) => setEditDraft((d) => ({ ...d, rr: e.target.value }))} className={`${INPUT} col-span-2`} placeholder="RR" />
                           </div>
                           <input value={editDraft.notes} onChange={(e) => setEditDraft((d) => ({ ...d, notes: e.target.value }))} className={INPUT} placeholder="Notatki" />
                           <div className="flex justify-end gap-3 text-xs">
@@ -1903,7 +1995,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <div className="text-xs font-bold text-white">
-                                {t.month} {t.day || ""} •{" "}
+                                {t.year} • {t.month} {t.day || ""} •{" "}
                                 <span className="uppercase text-emerald-300">{t.setup}</span>
                               </div>
                               {t.notes && (
@@ -1934,6 +2026,7 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-white/10 text-[10px] uppercase text-slate-400">
                     <tr>
+                      <th className="pb-2">Year</th>
                       <th className="pb-2">Month</th>
                       <th className="pb-2">Day</th>
                       <th className="pb-2">Setup</th>
@@ -1948,6 +2041,20 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                       const isEditing = editingId === t.id;
                       return (
                         <tr key={t.id} className="hover:bg-white/[0.03]">
+                          <td className="py-2.5 text-slate-400">
+                            {isEditing ? (
+                              <select
+                                value={String(editDraft.year)}
+                                onChange={(e) =>
+                                  setEditDraft((d) => ({ ...d, year: Number(e.target.value) as 2026 | 2027 }))
+                                }
+                                className={INPUT}
+                              >
+                                <option value="2027">2027</option>
+                                <option value="2026">2026</option>
+                              </select>
+                            ) : t.year}
+                          </td>
                           <td className="py-2.5 text-slate-200">
                             {isEditing ? (
                               <select value={editDraft.month} onChange={(e) => setEditDraft((d) => ({ ...d, month: e.target.value }))} className={INPUT}>
@@ -2210,26 +2317,15 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
             <div className="mb-4 flex items-center justify-between gap-2">
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                  PAYOUTS
+                  PAYOUTS • {PAYOUT_YEAR}
                 </div>
                 <h3 className="text-sm font-bold text-white sm:text-base">
-                  Rejestr wypłat (USD / PLN)
+                  Rejestr wypłat 2027 (USD / PLN)
                 </h3>
               </div>
-              <div className="inline-flex rounded-xl bg-[#070b12] p-0.5 text-xs ring-1 ring-white/10">
-                {([2026, 2027] as const).map((y) => (
-                  <button
-                    key={y}
-                    type="button"
-                    onClick={() => setPayoutYear(y)}
-                    className={`rounded-lg px-3 py-1 font-semibold ${
-                      payoutYear === y ? "bg-emerald-500/20 text-emerald-300" : "text-slate-400"
-                    }`}
-                  >
-                    {y}
-                  </button>
-                ))}
-              </div>
+              <span className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+                {PAYOUT_YEAR}
+              </span>
             </div>
 
             <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
@@ -2246,9 +2342,11 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                 </select>
               </label>
               <label className="block min-w-0">
-                <span className={LABEL}>Date</span>
+                <span className={LABEL}>Date (2027)</span>
                 <input
                   type="date"
+                  min={`${PAYOUT_YEAR}-01-01`}
+                  max={`${PAYOUT_YEAR}-12-31`}
                   value={pDate}
                   onChange={(e) => setPDate(e.target.value)}
                   className={`${INPUT} min-w-0 max-w-full appearance-none`}
@@ -2290,6 +2388,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                           </select>
                           <input
                             type="date"
+                            min={`${PAYOUT_YEAR}-01-01`}
+                            max={`${PAYOUT_YEAR}-12-31`}
                             value={payoutDraft.date}
                             onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))}
                             className={`${INPUT} min-w-0 max-w-full appearance-none`}
@@ -2368,6 +2468,8 @@ export default function JournalSection({ activeTab }: { activeTab: JournalTab })
                           {isEditing ? (
                             <input
                               type="date"
+                              min={`${PAYOUT_YEAR}-01-01`}
+                              max={`${PAYOUT_YEAR}-12-31`}
                               value={payoutDraft.date}
                               onChange={(e) => setPayoutDraft((d) => ({ ...d, date: e.target.value }))}
                               className={`${INPUT} min-w-0 max-w-full appearance-none`}
