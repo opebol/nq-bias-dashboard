@@ -96,6 +96,7 @@ type MistakeAnalysis = {
 };
 
 const REDIS_KEY = "mnq:journal:state:v1";
+const PAYOUT_YEAR_PREFIX = "2027-";
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const FALLBACK_GEMINI_MODELS = [
   "gemini-3.5-flash-lite",
@@ -156,6 +157,13 @@ function normalizeNoTradeDays(raw: unknown): Record<string, string[]> {
     }
   }
   return out;
+}
+
+function normalizePayouts(raw: unknown): PayoutEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((p): p is PayoutEntry =>
+    Boolean(p && typeof p.date === "string" && p.date.startsWith(PAYOUT_YEAR_PREFIX))
+  );
 }
 
 function getSeedSetups(): string[] {
@@ -258,7 +266,7 @@ function normalizeState(raw: Partial<JournalState> | null | undefined): JournalS
     noTradeDays: normalizeNoTradeDays(raw.noTradeDays),
     accountTypes: Array.isArray(raw.accountTypes) ? raw.accountTypes : base.accountTypes,
     accounts: Array.isArray(raw.accounts) ? raw.accounts : base.accounts,
-    payouts: Array.isArray(raw.payouts) ? raw.payouts : base.payouts,
+    payouts: normalizePayouts(raw.payouts),
     trades: Array.isArray(raw.trades) ? raw.trades : base.trades,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
   };
@@ -273,7 +281,11 @@ async function readState(): Promise<JournalState> {
     await redis.set(REDIS_KEY, initial);
     return initial;
   }
-  return normalizeState(data);
+  const normalized = normalizeState(data);
+  if ((data.payouts || []).length !== normalized.payouts.length) {
+    await redis.set(REDIS_KEY, normalized);
+  }
+  return normalized;
 }
 
 async function writeState(state: JournalState): Promise<JournalState> {
@@ -634,7 +646,9 @@ export async function POST(req: Request) {
         ? body.accountTypes
         : current.accountTypes,
       accounts: Array.isArray(body?.accounts) ? body.accounts : current.accounts,
-      payouts: Array.isArray(body?.payouts) ? body.payouts : current.payouts,
+      payouts: Array.isArray(body?.payouts)
+        ? normalizePayouts(body.payouts)
+        : current.payouts,
       trades: Array.isArray(body?.trades) ? body.trades : current.trades,
       updatedAt: new Date().toISOString(),
     };
