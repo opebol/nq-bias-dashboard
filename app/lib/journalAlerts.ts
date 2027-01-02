@@ -3,7 +3,7 @@ import { Redis } from "@upstash/redis";
 export type AlertAccountEntry = {
   id: string;
   accountType: string;
-  consistencyLimitPct: number;
+  consistencyLimitPct?: number;
   profit: number;
   maxDailyProfit: number;
   payouts: number;
@@ -46,6 +46,17 @@ function getRedisClient(): Redis | null {
   return new Redis({ url, token });
 }
 
+export function resolveAccountConsistencyLimit(
+  account: AlertAccountEntry,
+  accountTypes: AlertAccountTypeSetting[]
+): number {
+  const typeCfg = accountTypes.find((t) => t.name === account.accountType);
+  if (typeCfg && Number.isFinite(Number(typeCfg.consistencyLimitPct))) {
+    return Number(typeCfg.consistencyLimitPct);
+  }
+  return Number(account.consistencyLimitPct ?? 30);
+}
+
 export function evaluateAccountFlags(
   account: AlertAccountEntry,
   accountTypes: AlertAccountTypeSetting[]
@@ -53,7 +64,7 @@ export function evaluateAccountFlags(
   const flags: string[] = [];
   const typeCfg = accountTypes.find((t) => t.name === account.accountType);
 
-  const limit = Number(account.consistencyLimitPct ?? typeCfg?.consistencyLimitPct ?? 30);
+  const limit = resolveAccountConsistencyLimit(account, accountTypes);
   if (account.profit > 0 && limit > 0) {
     const pct = (account.maxDailyProfit / account.profit) * 100;
     if (pct > limit) {
