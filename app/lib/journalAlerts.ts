@@ -64,10 +64,9 @@ export function evaluateAccountFlags(
   const flags: string[] = [];
   const typeCfg = accountTypes.find((t) => t.name === account.accountType);
 
-  // Jedyny alert: dokładnie 1 wypłata przed maksimum (0 lub 1 = wyłączone)
   const flagAfter = Number(typeCfg?.flagAfterPayouts ?? 0);
   if (flagAfter > 1 && account.payouts === flagAfter - 1) {
-    flags.push(`PAYOUT_FLAG ${account.payouts}/${flagAfter} wypłat (1 przed max)`);
+    flags.push(`${account.payouts}/${flagAfter}`);
   }
 
   return flags;
@@ -102,6 +101,8 @@ export async function dispatchJournalAlerts(
   let skipped = 0;
 
   for (const acc of state.accounts || []) {
+    const typeCfg = (state.accountTypes || []).find((t) => t.name === acc.accountType);
+    const flagAfter = Number(typeCfg?.flagAfterPayouts ?? 0);
     const flags = evaluateAccountFlags(acc, state.accountTypes || []);
     const signature = flags.slice().sort().join("|");
     nextSnapshot[acc.id] = signature;
@@ -112,7 +113,9 @@ export async function dispatchJournalAlerts(
       continue;
     }
 
-    messages.push(`• <b>${acc.id}</b> (${acc.accountType}): ${flags.join(" • ")}`);
+    messages.push(
+      `• Konto <b>${acc.id}</b> (${acc.accountType}) — zostało <b>1</b> do limitu wypłat (${acc.payouts}/${flagAfter}).`
+    );
   }
 
   if (redis) {
@@ -127,7 +130,12 @@ export async function dispatchJournalAlerts(
     return { sent: 0, skipped };
   }
 
-  const text = ["🚩 <b>MNQ Dashboard — Alert wypłat konta</b>", ...messages].join("\n");
+  const text = [
+    "🚩 <b>Uwaga na limit wypłat</b>",
+    ...messages,
+    "Kolejna wypłata będzie ostatnią przed progiem.",
+  ].join("\n");
+
   const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
