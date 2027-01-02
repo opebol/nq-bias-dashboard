@@ -302,24 +302,12 @@ function applyTrueDashboardCap(list: TradeEntry[], enabled: boolean): TradeEntry
   return result;
 }
 
-function buildAccountAlert(
-  profit: number,
-  maxDailyProfit: number,
-  consLimit: number,
-  payouts = 0,
-  flagAfterPayouts = 0
-): string {
-  const alerts: string[] = [];
-  if (profit > 0 && consLimit > 0) {
-    const ratio = (maxDailyProfit / profit) * 100;
-    if (ratio > consLimit) {
-      alerts.push(`⚠️ ${ratio.toFixed(0)}% > ${consLimit}%`);
-    }
-  }
+// Jedyny alert: wyłącznie Flag After Payouts (1 przed maksimum)
+function buildAccountAlert(payouts = 0, flagAfterPayouts = 0): string {
   if (flagAfterPayouts > 1 && payouts === flagAfterPayouts - 1) {
-    alerts.push(`🚩 ${payouts}/${flagAfterPayouts} payouts`);
+    return `🚩 ${payouts}/${flagAfterPayouts} payouts`;
   }
-  return alerts.length > 0 ? alerts.join(" • ") : "OK";
+  return "OK";
 }
 
 function resolveConsistencyLimit(
@@ -520,6 +508,8 @@ export default function JournalSection({
   const [pGross, setPGross] = useState("");
   const [pSplit, setPSplit] = useState("90");
   const [pRate, setPRate] = useState("4.00");
+  const [pRateSource, setPRateSource] = useState<string>("ręczny");
+  const [fetchingRate, setFetchingRate] = useState(false);
   const [pTax, setPTax] = useState("19");
   const [pInvoice, setPInvoice] = useState("");
   const [editingPayoutId, setEditingPayoutId] = useState<string | null>(null);
@@ -559,6 +549,33 @@ export default function JournalSection({
   const [aiResult, setAiResult] = useState<MistakeAnalysis | null>(null);
   const [aiMeta, setAiMeta] = useState<string | null>(null);
   const [copiedAi, setCopiedAi] = useState(false);
+
+  async function fetchNbpUsdPlnRate(silent = false) {
+    setFetchingRate(true);
+    try {
+      const res = await fetch("https://api.nbp.pl/api/exchangerates/rates/a/usd/?format=json", {
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error("NBP HTTP error");
+      const json = await res.json();
+      const rate = Number(json?.rates?.[0]?.mid);
+      const effectiveDate = String(json?.rates?.[0]?.effectiveDate || "NBP");
+      if (Number.isFinite(rate) && rate > 0) {
+        setPRate(rate.toFixed(4));
+        setPRateSource(`NBP ${effectiveDate}`);
+        if (!silent) {
+          setMsg(`Pobrano kurs USD/PLN z NBP: ${rate.toFixed(4)} (${effectiveDate})`);
+          setTimeout(() => setMsg(null), 2200);
+        }
+      }
+    } catch {
+      if (!silent) {
+        setErr("Nie udało się pobrać kursu USD/PLN z NBP — wpisz ręcznie.");
+      }
+    } finally {
+      setFetchingRate(false);
+    }
+  }
 
   async function loadJournal() {
     setLoading(true);
@@ -681,6 +698,13 @@ export default function JournalSection({
     loadJournal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (activeTab === "payouts" && pRateSource === "ręczny") {
+      fetchNbpUsdPlnRate(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   const trades = state?.trades || [];
   const noTradeDays = useMemo(() => normalizeNoTradeMap(state?.noTradeDays), [state?.noTradeDays]);
@@ -884,23 +908,15 @@ export default function JournalSection({
     const current = new Set(noTradeDays[key] || []);
     const dayStr = String(dayNum);
     const exists = current.has(dayStr);
-    if (exists) {
-      current.delete(dayStr);
-    } else {
-      current.add(dayStr);
-    }
+    if (exists) current.delete(dayStr);
+    else current.add(dayStr);
     const sorted = Array.from(current).sort((a, b) => Number(a) - Number(b));
     const nextMap = { ...noTradeDays };
-    if (sorted.length === 0) {
-      delete nextMap[key];
-    } else {
-      nextMap[key] = sorted;
-    }
+    if (sorted.length === 0) delete nextMap[key];
+    else nextMap[key] = sorted;
     saveState(
       { ...state, noTradeDays: nextMap },
-      exists
-        ? `Usunięto no-trade day: ${month} ${dayNum}`
-        : `Zaznaczono no-trade day: ${month} ${dayNum}`
+      exists ? `Usunięto no-trade day: ${month} ${dayNum}` : `Zaznaczono no-trade day: ${month} ${dayNum}`
     );
   }
 
@@ -918,10 +934,7 @@ export default function JournalSection({
     const sorted = Array.from(current).sort((a, b) => Number(a) - Number(b));
     const nextMap = { ...noTradeDays, [key]: sorted };
     setNoTradeDayInput("");
-    saveState(
-      { ...state, noTradeDays: nextMap },
-      `Dodano no-trade day: ${noTradeMonth} ${dayNum}`
-    );
+    saveState({ ...state, noTradeDays: nextMap }, `Dodano no-trade day: ${noTradeMonth} ${dayNum}`);
   }
 
   function applyPresetHolidays(year: 2026 | 2027) {
@@ -936,10 +949,7 @@ export default function JournalSection({
       set.add(String(dayNum));
       nextMap[key] = Array.from(set).sort((a, b) => Number(a) - Number(b));
     }
-    saveState(
-      { ...state, noTradeDays: nextMap },
-      `Załadowano bank holidays CME/USD dla ${year}`
-    );
+    saveState({ ...state, noTradeDays: nextMap }, `Załadowano bank holidays CME/USD dla ${year}`);
   }
 
   function clearNoTradeMonth(year: 2026 | 2027, month: string) {
@@ -947,10 +957,7 @@ export default function JournalSection({
     const key = noTradeKey(year, month);
     const nextMap = { ...noTradeDays };
     delete nextMap[key];
-    saveState(
-      { ...state, noTradeDays: nextMap },
-      `Wyczyszczono no-trade dla ${month} ${year}`
-    );
+    saveState({ ...state, noTradeDays: nextMap }, `Wyczyszczono no-trade dla ${month} ${year}`);
   }
 
   function removeNoTradeDay(year: 2026 | 2027, month: string, day: string) {
@@ -958,15 +965,9 @@ export default function JournalSection({
     const key = noTradeKey(year, month);
     const nextList = (noTradeDays[key] || []).filter((d) => d !== day);
     const nextMap = { ...noTradeDays };
-    if (nextList.length === 0) {
-      delete nextMap[key];
-    } else {
-      nextMap[key] = nextList;
-    }
-    saveState(
-      { ...state, noTradeDays: nextMap },
-      `Usunięto no-trade day: ${month} ${day}`
-    );
+    if (nextList.length === 0) delete nextMap[key];
+    else nextMap[key] = nextList;
+    saveState({ ...state, noTradeDays: nextMap }, `Usunięto no-trade day: ${month} ${day}`);
   }
 
   function addSetup() {
@@ -1055,10 +1056,7 @@ export default function JournalSection({
 
   function exportJson() {
     if (!state) return;
-    const payload: JournalState = {
-      ...state,
-      payouts: filterPayouts2027(state.payouts),
-    };
+    const payload: JournalState = { ...state, payouts: filterPayouts2027(state.payouts) };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1147,20 +1145,12 @@ export default function JournalSection({
                 ...a,
                 accountType: nextName,
                 consistencyLimitPct: nextConsLimit,
-                alert: buildAccountAlert(
-                  a.profit,
-                  a.maxDailyProfit,
-                  nextConsLimit,
-                  a.payouts,
-                  nextFlagAfter
-                ),
+                alert: buildAccountAlert(a.payouts, nextFlagAfter),
               }
             : a
         )
       : state.accounts;
-    if (accType === oldType?.name) {
-      setAccType(nextName);
-    }
+    if (accType === oldType?.name) setAccType(nextName);
     setEditingTypeId(null);
     saveState({ ...state, accountTypes: nextTypes, accounts: nextAccounts }, "Typ konta zaktualizowany");
   }
@@ -1196,7 +1186,7 @@ export default function JournalSection({
       profit,
       maxDailyProfit,
       payouts,
-      alert: buildAccountAlert(profit, maxDailyProfit, consLimit, payouts, flagAfter),
+      alert: buildAccountAlert(payouts, flagAfter),
     };
     const nextState = { ...state, accounts: [...state.accounts, entry] };
     if (!pAccountId) {
@@ -1242,7 +1232,7 @@ export default function JournalSection({
             profit,
             maxDailyProfit,
             payouts,
-            alert: buildAccountAlert(profit, maxDailyProfit, consLimit, payouts, flagAfter),
+            alert: buildAccountAlert(payouts, flagAfter),
           }
         : a
     );
@@ -1266,10 +1256,11 @@ export default function JournalSection({
     if (!state) return;
     const grossUsd = parseFloat(pGross.replace(",", ".")) || 0;
     if (grossUsd <= 0) return;
+    const targetAccId = pAccountId || state.accounts[0]?.id || "ACC-1";
     const safeDate = pDate?.startsWith(`${PAYOUT_YEAR}-`) ? pDate : getDefaultPayoutDate2027();
     const entry: PayoutEntry = {
       id: uid(),
-      accountId: pAccountId || state.accounts[0]?.id || "ACC-1",
+      accountId: targetAccId,
       date: safeDate,
       grossUsd,
       profitSplitPct: parseFloat(pSplit) || 90,
@@ -1277,9 +1268,27 @@ export default function JournalSection({
       taxRatePct: parseFloat(pTax) || state.defaultTaxRatePct,
       invoice: pInvoice.trim(),
     };
+
+    // Automatyczna inkrementacja licznika wypłat na wybranym koncie
+    const nextAccounts = state.accounts.map((a) => {
+      if (a.id !== targetAccId) return a;
+      const nextPayoutsCount = (Number(a.payouts) || 0) + 1;
+      const typeCfg = state.accountTypes.find((at) => at.name === a.accountType);
+      const flagAfter = Math.max(0, Number(typeCfg?.flagAfterPayouts ?? 0));
+      return {
+        ...a,
+        payouts: nextPayoutsCount,
+        alert: buildAccountAlert(nextPayoutsCount, flagAfter),
+      };
+    });
+
     saveState(
-      { ...state, payouts: [entry, ...filterPayouts2027(state.payouts)] },
-      "Payout 2027 dodany"
+      {
+        ...state,
+        accounts: nextAccounts,
+        payouts: [entry, ...filterPayouts2027(state.payouts)],
+      },
+      "Payout 2027 dodany (+1 wypłata na koncie)"
     );
     setPGross("");
     setPInvoice("");
@@ -1565,18 +1574,12 @@ export default function JournalSection({
                 return (
                   <div key={row.setup} className={`${SUBCARD} flex items-center justify-between gap-2`}>
                     <div className="min-w-0">
-                      <div className="truncate text-xs font-bold uppercase text-white">
-                        {row.setup}
-                      </div>
+                      <div className="truncate text-xs font-bold uppercase text-white">{row.setup}</div>
                       <div className="text-[11px] text-slate-400">
                         {row.trades} tr • {row.wins}/{row.losses}/{row.be} • WR {fmt(wr, 0)}%
                       </div>
                     </div>
-                    <div
-                      className={`shrink-0 text-sm font-bold ${
-                        row.r >= 0 ? "text-emerald-400" : "text-rose-400"
-                      }`}
-                    >
+                    <div className={`shrink-0 text-sm font-bold ${row.r >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
                       {row.r >= 0 ? "+" : ""}{fmt(row.r, 1)} R
                     </div>
                   </div>
@@ -1786,24 +1789,13 @@ export default function JournalSection({
                   <div className="mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
                     <label className="block sm:w-44">
                       <span className={LABEL}>Miesiąc</span>
-                      <select
-                        value={noTradeMonth}
-                        onChange={(e) => setNoTradeMonth(e.target.value)}
-                        className={INPUT}
-                      >
-                        {MONTHS.map((m) => (
-                          <option key={m} value={m}>{m}</option>
-                        ))}
+                      <select value={noTradeMonth} onChange={(e) => setNoTradeMonth(e.target.value)} className={INPUT}>
+                        {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
                       </select>
                     </label>
                     <label className="block sm:w-28">
                       <span className={LABEL}>Dzień (Pn–Pt)</span>
-                      <input
-                        value={noTradeDayInput}
-                        onChange={(e) => setNoTradeDayInput(e.target.value)}
-                        placeholder="25"
-                        className={INPUT}
-                      />
+                      <input value={noTradeDayInput} onChange={(e) => setNoTradeDayInput(e.target.value)} placeholder="25" className={INPUT} />
                     </label>
                     <button
                       type="button"
@@ -1935,11 +1927,7 @@ export default function JournalSection({
                         className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0e1420] px-2.5 py-1 text-[11px] font-semibold uppercase text-slate-200"
                       >
                         {s}
-                        <button
-                          type="button"
-                          onClick={() => removeSetup(s)}
-                          className="text-slate-400 hover:text-rose-400"
-                        >
+                        <button type="button" onClick={() => removeSetup(s)} className="text-slate-400 hover:text-rose-400">
                           ×
                         </button>
                       </span>
@@ -1998,12 +1986,7 @@ export default function JournalSection({
 
               <label className="mt-3 block">
                 <span className={LABEL}>Notatki</span>
-                <input
-                  value={tNotes}
-                  onChange={(e) => setTNotes(e.target.value)}
-                  placeholder="np. fvg, tdo, 10am ko"
-                  className={INPUT}
-                />
+                <input value={tNotes} onChange={(e) => setTNotes(e.target.value)} placeholder="np. fvg, tdo, 10am ko" className={INPUT} />
               </label>
             </section>
 
@@ -2041,9 +2024,7 @@ export default function JournalSection({
                           <div className="grid grid-cols-2 gap-2">
                             <select
                               value={String(editDraft.year)}
-                              onChange={(e) =>
-                                setEditDraft((d) => ({ ...d, year: Number(e.target.value) as 2026 | 2027 }))
-                              }
+                              onChange={(e) => setEditDraft((d) => ({ ...d, year: Number(e.target.value) as 2026 | 2027 }))}
                               className={INPUT}
                             >
                               <option value="2027">2027</option>
@@ -2072,11 +2053,7 @@ export default function JournalSection({
                                 {t.year} • {t.month} {t.day || ""} •{" "}
                                 <span className="uppercase text-emerald-300">{t.setup}</span>
                               </div>
-                              {t.notes && (
-                                <p className="mt-1 break-words text-[11px] text-slate-400">
-                                  {t.notes}
-                                </p>
-                              )}
+                              {t.notes && <p className="mt-1 break-words text-[11px] text-slate-400">{t.notes}</p>}
                             </div>
                             <div className="shrink-0 text-right">
                               <div className={`text-sm font-bold ${t.rr > 0 ? "text-emerald-400" : t.rr < 0 ? "text-rose-400" : "text-slate-300"}`}>
@@ -2119,9 +2096,7 @@ export default function JournalSection({
                             {isEditing ? (
                               <select
                                 value={String(editDraft.year)}
-                                onChange={(e) =>
-                                  setEditDraft((d) => ({ ...d, year: Number(e.target.value) as 2026 | 2027 }))
-                                }
+                                onChange={(e) => setEditDraft((d) => ({ ...d, year: Number(e.target.value) as 2026 | 2027 }))}
                                 className={INPUT}
                               >
                                 <option value="2027">2027</option>
@@ -2200,7 +2175,7 @@ export default function JournalSection({
                   A. General Settings
                 </div>
                 <h2 className="text-sm font-bold text-white sm:text-base">
-                  Podatki i parametry globalne
+                  Podatki i alerty (tylko Flag After Payouts: 1 przed max)
                 </h2>
               </div>
               <div className="flex items-end gap-2">
@@ -2233,11 +2208,11 @@ export default function JournalSection({
                   <input value={atSplit} onChange={(e) => setAtSplit(e.target.value)} className={INPUT} />
                 </label>
                 <label className="block">
-                  <span className={LABEL}>Consistency %</span>
+                  <span className={LABEL}>Consistency % (podgląd)</span>
                   <input value={atCons} onChange={(e) => setAtCons(e.target.value)} className={INPUT} />
                 </label>
                 <label className="col-span-2 block">
-                  <span className={LABEL}>Flag After Payouts (0 = brak)</span>
+                  <span className={LABEL}>Flag After Payouts (alert przy N-1, 0/1 = brak)</span>
                   <input value={atFlag} onChange={(e) => setAtFlag(e.target.value)} className={INPUT} />
                 </label>
                 <button type="button" onClick={addAccountType} className="col-span-2 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500/30">
@@ -2288,7 +2263,7 @@ export default function JournalSection({
                 <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
                   C. Accounts
                 </div>
-                <h3 className="text-sm font-bold text-white">Konta i consistency</h3>
+                <h3 className="text-sm font-bold text-white">Konta (auto +1 wypłata przy payout)</h3>
               </div>
               <div className="mb-3 grid grid-cols-2 gap-2">
                 <label className="block">
@@ -2310,7 +2285,7 @@ export default function JournalSection({
                   <input value={accMaxDaily} onChange={(e) => setAccMaxDaily(e.target.value)} className={INPUT} />
                 </label>
                 <label className="col-span-2 block">
-                  <span className={LABEL}>Payouts</span>
+                  <span className={LABEL}>Payouts (auto +1 przy dodaniu wypłaty)</span>
                   <input value={accPayouts} onChange={(e) => setAccPayouts(e.target.value)} className={INPUT} />
                 </label>
                 <button type="button" onClick={addAccount} className="col-span-2 rounded-xl bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 ring-1 ring-amber-400/30 hover:bg-amber-500/30">
@@ -2350,7 +2325,7 @@ export default function JournalSection({
                             <div>
                               <span className="font-bold text-white">{a.id}</span>
                               <span className="ml-2 text-slate-400">
-                                {a.accountType} • limit {c.limit}%
+                                {a.accountType} • {a.payouts} wypłat
                               </span>
                             </div>
                             <div className="flex items-center gap-2">
@@ -2359,9 +2334,7 @@ export default function JournalSection({
                                   🚩 {a.payouts}/{flagAfter}
                                 </span>
                               )}
-                              <span className={`font-bold ${c.over ? "text-rose-400" : "text-emerald-400"}`}>
-                                {c.label}
-                              </span>
+                              <span className="text-slate-400">{c.label}</span>
                             </div>
                           </div>
                           <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
@@ -2370,11 +2343,11 @@ export default function JournalSection({
                           </div>
                           <div className="relative mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
                             <div
-                              className={`h-full transition-all ${c.over ? "bg-rose-500" : "bg-emerald-500"}`}
+                              className={`h-full transition-all ${c.over ? "bg-amber-400/80" : "bg-emerald-500"}`}
                               style={{ width: `${fillPct}%` }}
                             />
                             <div
-                              className="absolute top-0 bottom-0 w-0.5 bg-amber-300"
+                              className="absolute top-0 bottom-0 w-0.5 bg-slate-300"
                               style={{ left: `${limitPos}%` }}
                             />
                           </div>
@@ -2395,18 +2368,26 @@ export default function JournalSection({
           </div>
 
           <section className={CARD}>
-            <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
                   PAYOUTS • {PAYOUT_YEAR}
                 </div>
                 <h3 className="text-sm font-bold text-white sm:text-base">
-                  Rejestr wypłat 2027 (USD / PLN)
+                  Rejestr wypłat 2027 (auto Split + NBP USD/PLN + licznik konta)
                 </h3>
               </div>
-              <span className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
-                {PAYOUT_YEAR}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400">{pRateSource}</span>
+                <button
+                  type="button"
+                  disabled={fetchingRate}
+                  onClick={() => fetchNbpUsdPlnRate(false)}
+                  className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+                >
+                  {fetchingRate ? "NBP..." : "Pobierz NBP"}
+                </button>
+              </div>
             </div>
 
             <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
@@ -2416,9 +2397,7 @@ export default function JournalSection({
                   {(state?.accounts || []).length === 0 ? (
                     <option value="">Brak kont</option>
                   ) : (
-                    (state?.accounts || []).map((a) => (
-                      <option key={a.id} value={a.id}>{a.id}</option>
-                    ))
+                    (state?.accounts || []).map((a) => <option key={a.id} value={a.id}>{a.id}</option>)
                   )}
                 </select>
               </label>
@@ -2438,12 +2417,19 @@ export default function JournalSection({
                 <input value={pGross} onChange={(e) => setPGross(e.target.value)} placeholder="2500" className={INPUT} />
               </label>
               <label className="block min-w-0">
-                <span className={LABEL}>Split %</span>
+                <span className={LABEL}>Split % (auto)</span>
                 <input value={pSplit} onChange={(e) => setPSplit(e.target.value)} className={INPUT} />
               </label>
               <label className="block min-w-0">
-                <span className={LABEL}>USD/PLN</span>
-                <input value={pRate} onChange={(e) => setPRate(e.target.value)} className={INPUT} />
+                <span className={LABEL}>USD/PLN (NBP)</span>
+                <input
+                  value={pRate}
+                  onChange={(e) => {
+                    setPRate(e.target.value);
+                    setPRateSource("ręczny");
+                  }}
+                  className={INPUT}
+                />
               </label>
               <label className="block min-w-0">
                 <span className={LABEL}>Invoice</span>
@@ -2621,9 +2607,7 @@ export default function JournalSection({
               <select
                 value={String(aiYear)}
                 onChange={(e) =>
-                  setAiYear(
-                    e.target.value === "ALL" ? "ALL" : (Number(e.target.value) as 2026 | 2027)
-                  )
+                  setAiYear(e.target.value === "ALL" ? "ALL" : (Number(e.target.value) as 2026 | 2027))
                 }
                 className={`${INPUT} w-auto`}
               >
