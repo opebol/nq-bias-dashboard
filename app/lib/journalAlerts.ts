@@ -64,15 +64,7 @@ export function evaluateAccountFlags(
   const flags: string[] = [];
   const typeCfg = accountTypes.find((t) => t.name === account.accountType);
 
-  const limit = resolveAccountConsistencyLimit(account, accountTypes);
-  if (account.profit > 0 && limit > 0) {
-    const pct = (account.maxDailyProfit / account.profit) * 100;
-    if (pct > limit) {
-      flags.push(`CONSISTENCY ${pct.toFixed(0)}% > ${limit}%`);
-    }
-  }
-
-  // Alert tylko dokładnie 1 wypłatę przed maksimum (0 lub 1 = wyłączone)
+  // Jedyny alert: dokładnie 1 wypłata przed maksimum (0 lub 1 = wyłączone)
   const flagAfter = Number(typeCfg?.flagAfterPayouts ?? 0);
   if (flagAfter > 1 && account.payouts === flagAfter - 1) {
     flags.push(`PAYOUT_FLAG ${account.payouts}/${flagAfter} wypłat (1 przed max)`);
@@ -135,7 +127,7 @@ export async function dispatchJournalAlerts(
     return { sent: 0, skipped };
   }
 
-  const text = ["🚨 <b>MNQ Dashboard — Alert konta</b>", ...messages].join("\n");
+  const text = ["🚩 <b>MNQ Dashboard — Alert wypłat konta</b>", ...messages].join("\n");
   const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
