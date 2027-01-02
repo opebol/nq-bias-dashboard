@@ -302,10 +302,24 @@ function applyTrueDashboardCap(list: TradeEntry[], enabled: boolean): TradeEntry
   return result;
 }
 
-function buildAccountAlert(profit: number, maxDailyProfit: number, consLimit: number): string {
-  if (profit <= 0) return "OK";
-  const ratio = (maxDailyProfit / profit) * 100;
-  return ratio > consLimit ? `⚠️ ${ratio.toFixed(0)}% > ${consLimit}%` : "OK";
+function buildAccountAlert(
+  profit: number,
+  maxDailyProfit: number,
+  consLimit: number,
+  payouts = 0,
+  flagAfterPayouts = 0
+): string {
+  const alerts: string[] = [];
+  if (profit > 0 && consLimit > 0) {
+    const ratio = (maxDailyProfit / profit) * 100;
+    if (ratio > consLimit) {
+      alerts.push(`⚠️ ${ratio.toFixed(0)}% > ${consLimit}%`);
+    }
+  }
+  if (flagAfterPayouts > 0 && payouts >= flagAfterPayouts) {
+    alerts.push(`🚩 ${payouts}/${flagAfterPayouts} payouts`);
+  }
+  return alerts.length > 0 ? alerts.join(" • ") : "OK";
 }
 
 function calcConsistency(account: AccountEntry) {
@@ -509,11 +523,11 @@ export default function JournalSection({
 
   const [atName, setAtName] = useState("");
   const [atSplit, setAtSplit] = useState("90");
-  const [atFlag, setAtFlag] = useState("3");
+  const [atFlag, setAtFlag] = useState("0");
   const [atCons, setAtCons] = useState("30");
   const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
   const [typeDraft, setTypeDraft] = useState({
-    name: "", profitSplitPct: "90", flagAfterPayouts: "3", consistencyLimitPct: "30",
+    name: "", profitSplitPct: "90", flagAfterPayouts: "0", consistencyLimitPct: "30",
   });
 
   const [accId, setAccId] = useState("");
@@ -555,6 +569,13 @@ export default function JournalSection({
       const tax = String(normalized.defaultTaxRatePct ?? 19);
       setPTax(tax);
       setDefaultTaxInput(tax);
+
+      const firstType = (normalized.accountTypes || [])[0];
+      if (firstType) {
+        setAccType(firstType.name);
+        setAccCons(String(firstType.consistencyLimitPct));
+      }
+
       if (Array.isArray(normalized.accounts) && normalized.accounts.length > 0 && !pAccountId) {
         const firstAcc = normalized.accounts[0];
         setPAccountId(firstAcc.id);
@@ -834,6 +855,14 @@ export default function JournalSection({
     [aiResult?.setupActions]
   );
 
+  function onSelectAccountType(nextTypeName: string) {
+    setAccType(nextTypeName);
+    const matched = state?.accountTypes.find((at) => at.name === nextTypeName);
+    if (matched) {
+      setAccCons(String(matched.consistencyLimitPct));
+    }
+  }
+
   function onSelectPayoutAccount(accountId: string) {
     setPAccountId(accountId);
     if (!state) return;
@@ -1070,9 +1099,10 @@ export default function JournalSection({
   function addAccountType() {
     if (!state || !atName.trim()) return;
     const entry: AccountTypeSetting = {
-      id: uid(), name: atName.trim(),
+      id: uid(),
+      name: atName.trim(),
       profitSplitPct: parseFloat(atSplit) || 90,
-      flagAfterPayouts: parseInt(atFlag, 10) || 3,
+      flagAfterPayouts: Math.max(0, parseInt(atFlag, 10) || 0),
       consistencyLimitPct: parseFloat(atCons) || 30,
     };
     saveState({ ...state, accountTypes: [...state.accountTypes, entry] }, "Typ konta dodany");
@@ -1093,20 +1123,41 @@ export default function JournalSection({
     if (!state || !typeDraft.name.trim()) return;
     const oldType = state.accountTypes.find((t) => t.id === id);
     const nextName = typeDraft.name.trim();
+    const nextConsLimit = parseFloat(typeDraft.consistencyLimitPct) || 30;
+    const nextFlagAfter = Math.max(0, parseInt(typeDraft.flagAfterPayouts, 10) || 0);
     const nextTypes = state.accountTypes.map((t) =>
       t.id === id
         ? {
             ...t,
             name: nextName,
             profitSplitPct: parseFloat(typeDraft.profitSplitPct) || 90,
-            flagAfterPayouts: parseInt(typeDraft.flagAfterPayouts, 10) || 3,
-            consistencyLimitPct: parseFloat(typeDraft.consistencyLimitPct) || 30,
+            flagAfterPayouts: nextFlagAfter,
+            consistencyLimitPct: nextConsLimit,
           }
         : t
     );
     const nextAccounts = oldType
-      ? state.accounts.map((a) => (a.accountType === oldType.name ? { ...a, accountType: nextName } : a))
+      ? state.accounts.map((a) =>
+          a.accountType === oldType.name
+            ? {
+                ...a,
+                accountType: nextName,
+                consistencyLimitPct: nextConsLimit,
+                alert: buildAccountAlert(
+                  a.profit,
+                  a.maxDailyProfit,
+                  nextConsLimit,
+                  a.payouts,
+                  nextFlagAfter
+                ),
+              }
+            : a
+        )
       : state.accounts;
+    if (accType === oldType?.name) {
+      setAccType(nextName);
+      setAccCons(String(nextConsLimit));
+    }
     setEditingTypeId(null);
     saveState({ ...state, accountTypes: nextTypes, accounts: nextAccounts }, "Typ konta zaktualizowany");
   }
@@ -1131,16 +1182,22 @@ export default function JournalSection({
     }
     const profit = parseFloat(accProfit) || 0;
     const maxDailyProfit = parseFloat(accMaxDaily) || 0;
-    const consLimit = parseFloat(accCons) || 30;
+    const payouts = parseInt(accPayouts, 10) || 0;
+    const typeCfg = state.accountTypes.find((at) => at.name === accType);
+    const consLimit = parseFloat(accCons) || typeCfg?.consistencyLimitPct || 30;
+    const flagAfter = Math.max(0, Number(typeCfg?.flagAfterPayouts ?? 0));
     const entry: AccountEntry = {
-      id: cleanId, accountType: accType, consistencyLimitPct: consLimit,
-      profit, maxDailyProfit, payouts: parseInt(accPayouts, 10) || 0,
-      alert: buildAccountAlert(profit, maxDailyProfit, consLimit),
+      id: cleanId,
+      accountType: accType,
+      consistencyLimitPct: consLimit,
+      profit,
+      maxDailyProfit,
+      payouts,
+      alert: buildAccountAlert(profit, maxDailyProfit, consLimit, payouts, flagAfter),
     };
     const nextState = { ...state, accounts: [...state.accounts, entry] };
     if (!pAccountId) {
       setPAccountId(entry.id);
-      const typeCfg = state.accountTypes.find((at) => at.name === entry.accountType);
       if (typeCfg) setPSplit(String(typeCfg.profitSplitPct));
     }
     saveState(nextState, "Konto dodane");
@@ -1168,7 +1225,10 @@ export default function JournalSection({
     }
     const profit = parseFloat(accountDraft.profit) || 0;
     const maxDailyProfit = parseFloat(accountDraft.maxDailyProfit) || 0;
-    const consLimit = parseFloat(accountDraft.consistencyLimitPct) || 30;
+    const payouts = parseInt(accountDraft.payouts, 10) || 0;
+    const typeCfg = state.accountTypes.find((at) => at.name === accountDraft.accountType);
+    const consLimit = parseFloat(accountDraft.consistencyLimitPct) || typeCfg?.consistencyLimitPct || 30;
+    const flagAfter = Math.max(0, Number(typeCfg?.flagAfterPayouts ?? 0));
     const nextAccounts = state.accounts.map((a) =>
       a.id === originalId
         ? {
@@ -1178,8 +1238,8 @@ export default function JournalSection({
             consistencyLimitPct: consLimit,
             profit,
             maxDailyProfit,
-            payouts: parseInt(accountDraft.payouts, 10) || 0,
-            alert: buildAccountAlert(profit, maxDailyProfit, consLimit),
+            payouts,
+            alert: buildAccountAlert(profit, maxDailyProfit, consLimit, payouts, flagAfter),
           }
         : a
     );
@@ -2174,7 +2234,7 @@ export default function JournalSection({
                   <input value={atCons} onChange={(e) => setAtCons(e.target.value)} className={INPUT} />
                 </label>
                 <label className="col-span-2 block">
-                  <span className={LABEL}>Flag After Payouts</span>
+                  <span className={LABEL}>Flag After Payouts (0 = brak)</span>
                   <input value={atFlag} onChange={(e) => setAtFlag(e.target.value)} className={INPUT} />
                 </label>
                 <button type="button" onClick={addAccountType} className="col-span-2 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500/30">
@@ -2192,7 +2252,7 @@ export default function JournalSection({
                           <input value={typeDraft.name} onChange={(e) => setTypeDraft((d) => ({ ...d, name: e.target.value }))} className={INPUT} />
                           <div className="grid grid-cols-3 gap-2">
                             <input value={typeDraft.profitSplitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, profitSplitPct: e.target.value }))} className={INPUT} placeholder="Split" />
-                            <input value={typeDraft.flagAfterPayouts} onChange={(e) => setTypeDraft((d) => ({ ...d, flagAfterPayouts: e.target.value }))} className={INPUT} placeholder="Flag" />
+                            <input value={typeDraft.flagAfterPayouts} onChange={(e) => setTypeDraft((d) => ({ ...d, flagAfterPayouts: e.target.value }))} className={INPUT} placeholder="Flag (0=off)" />
                             <input value={typeDraft.consistencyLimitPct} onChange={(e) => setTypeDraft((d) => ({ ...d, consistencyLimitPct: e.target.value }))} className={INPUT} placeholder="Cons" />
                           </div>
                           <div className="flex justify-end gap-3 text-xs">
@@ -2205,7 +2265,7 @@ export default function JournalSection({
                           <div className="min-w-0">
                             <div className="truncate text-xs font-bold text-white">{at.name}</div>
                             <div className="text-[11px] text-slate-400">
-                              Split {at.profitSplitPct}% • Flag {at.flagAfterPayouts} • Cons {at.consistencyLimitPct}%
+                              Split {at.profitSplitPct}% • Flag {at.flagAfterPayouts > 0 ? at.flagAfterPayouts : "OFF"} • Cons {at.consistencyLimitPct}%
                             </div>
                           </div>
                           <div className="flex shrink-0 gap-3 text-[11px]">
@@ -2234,7 +2294,7 @@ export default function JournalSection({
                 </label>
                 <label className="block">
                   <span className={LABEL}>Account Type</span>
-                  <select value={accType} onChange={(e) => setAccType(e.target.value)} className={INPUT}>
+                  <select value={accType} onChange={(e) => onSelectAccountType(e.target.value)} className={INPUT}>
                     {(state?.accountTypes || []).map((at) => <option key={at.id} value={at.name}>{at.name}</option>)}
                   </select>
                 </label>
@@ -2262,6 +2322,9 @@ export default function JournalSection({
                 {(state?.accounts || []).map((a) => {
                   const isEditing = editingAccountId === a.id;
                   const c = calcConsistency(a);
+                  const typeCfg = (state?.accountTypes || []).find((at) => at.name === a.accountType);
+                  const flagAfter = Math.max(0, Number(typeCfg?.flagAfterPayouts ?? 0));
+                  const payoutFlagged = flagAfter > 0 && a.payouts >= flagAfter;
                   const fillPct = Math.min(100, Math.max(0, c.pct));
                   const limitPos = Math.min(100, Math.max(0, c.limit));
                   return (
@@ -2290,9 +2353,16 @@ export default function JournalSection({
                               <span className="font-bold text-white">{a.id}</span>
                               <span className="ml-2 text-slate-400">{a.accountType}</span>
                             </div>
-                            <span className={`font-bold ${c.over ? "text-rose-400" : "text-emerald-400"}`}>
-                              {c.label}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              {payoutFlagged && (
+                                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                  🚩 {a.payouts}/{flagAfter}
+                                </span>
+                              )}
+                              <span className={`font-bold ${c.over ? "text-rose-400" : "text-emerald-400"}`}>
+                                {c.label}
+                              </span>
+                            </div>
                           </div>
                           <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
                             <span>Profit: <strong className="text-emerald-300">${fmt(a.profit, 0)}</strong></span>
