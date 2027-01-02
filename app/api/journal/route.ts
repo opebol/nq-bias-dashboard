@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import https from "node:https";
 import { Redis } from "@upstash/redis";
 import * as journalSeed from "../../data/journalSeed";
+import { dispatchJournalAlerts } from "../../lib/journalAlerts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -468,6 +469,7 @@ export async function POST(req: Request) {
         ...seedTrades.filter((t) => !existingIds.has(t.id)),
       ];
       const saved = await writeState({ ...current, trades: mergedTrades });
+      await dispatchJournalAlerts(saved);
       return NextResponse.json(saved);
     }
 
@@ -654,6 +656,7 @@ export async function POST(req: Request) {
     };
 
     const saved = await writeState(merged);
+    await dispatchJournalAlerts(saved);
     return NextResponse.json(saved);
   } catch (e: unknown) {
     if (e instanceof RedisConfigError) {
