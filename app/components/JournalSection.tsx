@@ -536,9 +536,6 @@ export default function JournalSection({
 
   const [accId, setAccId] = useState("");
   const [accType, setAccType] = useState("50K Eval / PA");
-  const [accProfit, setAccProfit] = useState("0");
-  const [accMaxDaily, setAccMaxDaily] = useState("0");
-  const [accPayouts, setAccPayouts] = useState("0");
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [accountDraft, setAccountDraft] = useState({
     id: "", accountType: "50K Eval / PA", profit: "0", maxDailyProfit: "0", payouts: "0",
@@ -1173,9 +1170,9 @@ export default function JournalSection({
       setErr(`Konto "${cleanId}" już istnieje.`);
       return;
     }
-    const profit = parseFloat(accProfit) || 0;
-    const maxDailyProfit = parseFloat(accMaxDaily) || 0;
-    const payouts = parseInt(accPayouts, 10) || 0;
+    const profit = 0;
+    const maxDailyProfit = 0;
+    const payouts = 0;
     const typeCfg = state.accountTypes.find((at) => at.name === accType);
     const consLimit = Number(typeCfg?.consistencyLimitPct ?? 30);
     const flagAfter = Math.max(0, Number(typeCfg?.flagAfterPayouts ?? 0));
@@ -2265,7 +2262,7 @@ export default function JournalSection({
                 </div>
                 <h3 className="text-sm font-bold text-white">Konta (auto +1 wypłata przy payout)</h3>
               </div>
-              <div className="mb-3 grid grid-cols-2 gap-2">
+              <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="block">
                   <span className={LABEL}>Account ID</span>
                   <input value={accId} onChange={(e) => setAccId(e.target.value)} placeholder="PA-01" className={INPUT} />
@@ -2276,19 +2273,7 @@ export default function JournalSection({
                     {(state?.accountTypes || []).map((at) => <option key={at.id} value={at.name}>{at.name}</option>)}
                   </select>
                 </label>
-                <label className="block">
-                  <span className={LABEL}>Profit ($)</span>
-                  <input value={accProfit} onChange={(e) => setAccProfit(e.target.value)} className={INPUT} />
-                </label>
-                <label className="block">
-                  <span className={LABEL}>Max Daily ($)</span>
-                  <input value={accMaxDaily} onChange={(e) => setAccMaxDaily(e.target.value)} className={INPUT} />
-                </label>
-                <label className="col-span-2 block">
-                  <span className={LABEL}>Payouts (auto +1 przy dodaniu wypłaty)</span>
-                  <input value={accPayouts} onChange={(e) => setAccPayouts(e.target.value)} className={INPUT} />
-                </label>
-                <button type="button" onClick={addAccount} className="col-span-2 rounded-xl bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 ring-1 ring-amber-400/30 hover:bg-amber-500/30">
+                <button type="button" onClick={addAccount} className="rounded-xl bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 ring-1 ring-amber-400/30 hover:bg-amber-500/30 sm:col-span-2">
                   + Dodaj konto
                 </button>
               </div>
