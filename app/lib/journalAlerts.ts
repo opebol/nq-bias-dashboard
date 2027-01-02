@@ -72,10 +72,10 @@ export function evaluateAccountFlags(
     }
   }
 
-  // flagAfterPayouts === 0 oznacza brak flagowania
+  // Alert tylko dokładnie 1 wypłatę przed maksimum (0 lub 1 = wyłączone)
   const flagAfter = Number(typeCfg?.flagAfterPayouts ?? 0);
-  if (flagAfter > 0 && account.payouts >= flagAfter) {
-    flags.push(`PAYOUT_FLAG ${account.payouts}/${flagAfter} wypłat`);
+  if (flagAfter > 1 && account.payouts === flagAfter - 1) {
+    flags.push(`PAYOUT_FLAG ${account.payouts}/${flagAfter} wypłat (1 przed max)`);
   }
 
   return flags;
