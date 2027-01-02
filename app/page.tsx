@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import JournalSection, { JournalTab, TradeEntry } from "./components/JournalSection";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import JournalSection, {
+  JournalState,
+  JournalTab,
+  TradeEntry,
+} from "./components/JournalSection";
 
 type SessionData = {
   dateKey: string;
@@ -29,6 +33,11 @@ const HIGH_IMPACT_REGEX =
 const MONTH_NAMES = [
   "Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec",
   "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień",
+];
+
+const MONTH_SHORT = [
+  "Sty", "Lut", "Mar", "Kwi", "Maj", "Cze",
+  "Lip", "Sie", "Wrz", "Paź", "Lis", "Gru",
 ];
 
 const MONTHS_EN = [
@@ -104,6 +113,21 @@ function isMonthRevealedForNoTrade(
   return false;
 }
 
+function isDateMarkedNoTrade(
+  dateKey: string,
+  noTradeMap: Record<string, string[]>,
+  todayKey: string
+): boolean {
+  const [yStr, mStr, dStr] = dateKey.split("-");
+  const year = Number(yStr);
+  const monthIdx = Number(mStr) - 1;
+  const dayNum = Number(dStr);
+  if (!year || monthIdx < 0 || monthIdx > 11 || !dayNum) return false;
+  if (!isMonthRevealedForNoTrade(year, monthIdx, todayKey)) return false;
+  const key = `${year}-${MONTHS_EN[monthIdx]}`;
+  return (noTradeMap[key] || []).includes(String(dayNum));
+}
+
 const NAV_TABS: { id: MainTab; label: string }[] = [
   { id: "session", label: "Sesja" },
   { id: "dashboard", label: "Dashboard" },
@@ -135,6 +159,19 @@ export default function HomePage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const syncFromJournalState = useCallback((json: Partial<JournalState> | null | undefined) => {
+    if (!json) return;
+    if (Array.isArray(json.trades)) {
+      setTrades(json.trades);
+    }
+    setNoTradeDays(normalizeNoTradeMap(json.noTradeDays));
+    if (Array.isArray(json.payouts)) {
+      setPayoutsCount2027(
+        json.payouts.filter((p) => p.date?.startsWith("2027-")).length
+      );
+    }
+  }, []);
 
   async function loadSession(date: string, forceRefresh = false) {
     const clampedDate =
@@ -172,24 +209,16 @@ export default function HomePage() {
     }
   }
 
-  async function loadTradesForCalendar() {
+  const loadTradesForCalendar = useCallback(async () => {
     try {
       const res = await fetch("/api/journal", { cache: "no-store" });
       if (!res.ok) return;
-      const json = await res.json();
-      if (Array.isArray(json?.trades)) {
-        setTrades(json.trades);
-      }
-      setNoTradeDays(normalizeNoTradeMap(json?.noTradeDays));
-      if (Array.isArray(json?.payouts)) {
-        setPayoutsCount2027(
-          json.payouts.filter((p: { date?: string }) => p.date?.startsWith("2027-")).length
-        );
-      }
+      const json = (await res.json()) as JournalState;
+      syncFromJournalState(json);
     } catch {
       // Ignoruj brak journala
     }
-  }
+  }, [syncFromJournalState]);
 
   function stepDay(delta: number) {
     let nextDate = shiftDateKey(selectedDate, delta);
@@ -224,11 +253,16 @@ export default function HomePage() {
     if (tab === "session") {
       loadTradesForCalendar();
     }
-  }, [tab]);
+  }, [tab, loadTradesForCalendar]);
 
   const highImpactNews = useMemo(() => {
     return (data?.majorNews || []).filter((n) => HIGH_IMPACT_REGEX.test(n));
   }, [data]);
+
+  const isSelectedDateNoTrade = useMemo(() => {
+    const targetKey = data?.dateKey || selectedDate;
+    return isDateMarkedNoTrade(targetKey, noTradeDays, todayKey);
+  }, [data?.dateKey, selectedDate, noTradeDays, todayKey]);
 
   const dayMetricsMap = useMemo(() => {
     const grouped = new Map<string, TradeEntry[]>();
@@ -278,19 +312,12 @@ export default function HomePage() {
     return out;
   }, [trades, calendarTrueMode]);
 
-  const activeNoTradeDaysSet = useMemo(() => {
-    if (!isMonthRevealedForNoTrade(viewYear, viewMonth, todayKey)) {
-      return new Set<number>();
-    }
-    const key = `${viewYear}-${MONTHS_EN[viewMonth]}`;
-    return new Set((noTradeDays[key] || []).map((d) => Number(d)));
-  }, [noTradeDays, viewYear, viewMonth, todayKey]);
-
   const calendarWeeks = useMemo(() => {
     const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
     type Cell = {
       key: string | null;
       day: number | null;
+      monthLabel: string;
       rr: number;
       wr: number | null;
       count: number;
@@ -311,7 +338,6 @@ export default function HomePage() {
         rr: 0, wr: null, count: 0, wins: 0, losses: 0,
       };
       const isNoTrade =
-        !outside &&
         metric.count === 0 &&
         isMonthRevealedForNoTrade(y, m, todayKey) &&
         (noTradeDays[`${y}-${MONTHS_EN[m]}`] || []).includes(String(dayNum));
@@ -319,6 +345,7 @@ export default function HomePage() {
       return {
         key,
         day: dayNum,
+        monthLabel: MONTH_SHORT[m],
         ...metric,
         isNoTrade,
         isOutsideMonth: outside,
@@ -424,7 +451,7 @@ export default function HomePage() {
               </div>
               <div className="min-w-0">
                 <h1 className="truncate text-base font-bold tracking-tight text-white">
-                  NQ Dashboard
+                  MNQ Dashboard
                 </h1>
                 <p className="truncate text-[11px] text-slate-400">
                   Sesja • Trades • Payouts 2027 • AI
@@ -629,21 +656,20 @@ export default function HomePage() {
                           );
                         }
                         const isOut =
-                          cell.isOutsideMonth ||
-                          cell.key > todayKey ||
-                          cell.key < MIN_DATE_KEY;
-                        const isSel = !cell.isOutsideMonth && cell.key === selectedDate;
-                        const bgClass = cell.isOutsideMonth
-                          ? "border-white/5 bg-[#070b12]/35 text-slate-500"
-                          : cell.count > 0
-                          ? cell.rr > 0
-                            ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
-                            : cell.rr < 0
-                            ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
-                            : "border-white/15 bg-white/5 text-slate-200"
-                          : cell.isNoTrade
-                          ? "border-amber-400/70 bg-amber-400/15 text-amber-100"
-                          : "border-white/5 bg-[#070b12]/70 text-slate-200";
+                          cell.key > todayKey || cell.key < MIN_DATE_KEY;
+                        const isSel = cell.key === selectedDate;
+                        const bgClass =
+                          cell.count > 0
+                            ? cell.rr > 0
+                              ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
+                              : cell.rr < 0
+                              ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
+                              : "border-white/15 bg-white/5 text-slate-200"
+                            : cell.isNoTrade
+                            ? "border-amber-400/70 bg-amber-400/15 text-amber-100"
+                            : cell.isOutsideMonth
+                            ? "border-white/10 bg-[#070b12]/90 text-slate-300"
+                            : "border-white/5 bg-[#070b12]/70 text-slate-200";
 
                         return (
                           <button
@@ -658,13 +684,19 @@ export default function HomePage() {
                               "flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center transition hover:border-white/30 sm:h-14 sm:px-1 " +
                               bgClass +
                               (isSel ? " ring-2 ring-emerald-400" : "") +
+                              (cell.isOutsideMonth ? " border-dashed opacity-85" : "") +
                               (isOut ? " cursor-not-allowed opacity-35" : "")
                             }
                           >
                             <span className="text-[11px] font-bold sm:text-xs">
                               {cell.day}
+                              {cell.isOutsideMonth && (
+                                <span className="ml-0.5 text-[8px] font-normal text-slate-400">
+                                  {cell.monthLabel}
+                                </span>
+                              )}
                             </span>
-                            {!cell.isOutsideMonth && cell.count > 0 ? (
+                            {cell.count > 0 ? (
                               <>
                                 <span
                                   className={`text-[9px] font-semibold leading-tight sm:text-[10px] ${
@@ -682,7 +714,7 @@ export default function HomePage() {
                                     : "BE"}
                                 </span>
                               </>
-                            ) : !cell.isOutsideMonth && cell.isNoTrade ? (
+                            ) : cell.isNoTrade ? (
                               <span className="text-[9px] font-semibold text-amber-300">
                                 NO-TRADE
                               </span>
@@ -758,14 +790,21 @@ export default function HomePage() {
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
                       Czy dzisiaj tradować? ({data.dateKey})
                     </span>
-                    <span
-                      className={
-                        "rounded-full px-3 py-1 text-[11px] font-bold tracking-wide " +
-                        verdictStyle.badge
-                      }
-                    >
-                      {verdictStyle.label}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isSelectedDateNoTrade && (
+                        <span className="rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-bold tracking-wide text-amber-200 ring-1 ring-amber-400/45">
+                          NO-TRADE (DZIENNIK)
+                        </span>
+                      )}
+                      <span
+                        className={
+                          "rounded-full px-3 py-1 text-[11px] font-bold tracking-wide " +
+                          verdictStyle.badge
+                        }
+                      >
+                        {verdictStyle.label}
+                      </span>
+                    </div>
                   </div>
 
                   <h2 className="mt-3 break-words text-xl font-bold text-white sm:text-2xl">
@@ -847,7 +886,12 @@ export default function HomePage() {
           </div>
         )}
 
-        {tab !== "session" && <JournalSection activeTab={tab} />}
+        {tab !== "session" && (
+          <JournalSection
+            activeTab={tab}
+            onJournalUpdated={syncFromJournalState}
+          />
+        )}
       </main>
     </div>
   );
