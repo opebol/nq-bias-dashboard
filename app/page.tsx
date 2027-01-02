@@ -107,8 +107,7 @@ function isMonthRevealedForNoTrade(
 const NAV_TABS: { id: MainTab; label: string }[] = [
   { id: "session", label: "Sesja" },
   { id: "dashboard", label: "Dashboard" },
-  { id: "2026", label: "2026" },
-  { id: "2027", label: "2027" },
+  { id: "trades", label: "Trades" },
   { id: "payouts", label: "Payouts" },
   { id: "ai", label: "AI Błędy" },
 ];
@@ -122,6 +121,7 @@ export default function HomePage() {
   const [calendarTrueMode, setCalendarTrueMode] = useState<boolean>(false);
   const [trades, setTrades] = useState<TradeEntry[]>([]);
   const [noTradeDays, setNoTradeDays] = useState<Record<string, string[]>>({});
+  const [payoutsCount2027, setPayoutsCount2027] = useState<number>(0);
 
   const initialParts = todayKey.split("-").map(Number);
   const currentMonthYear = Math.max(MIN_YEAR, initialParts[0] || 2026);
@@ -181,6 +181,11 @@ export default function HomePage() {
         setTrades(json.trades);
       }
       setNoTradeDays(normalizeNoTradeMap(json?.noTradeDays));
+      if (Array.isArray(json?.payouts)) {
+        setPayoutsCount2027(
+          json.payouts.filter((p: { date?: string }) => p.date?.startsWith("2027-")).length
+        );
+      }
     } catch {
       // Ignoruj brak journala
     }
@@ -292,8 +297,33 @@ export default function HomePage() {
       wins: number;
       losses: number;
       isNoTrade: boolean;
+      isOutsideMonth: boolean;
     };
     const weeks: { days: Cell[]; weekRr: number; weekWins: number; weekLosses: number }[] = [];
+
+    const buildCell = (d: number, outside: boolean): Cell => {
+      const dt = new Date(Date.UTC(viewYear, viewMonth, d));
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth();
+      const dayNum = dt.getUTCDate();
+      const key = `${y}-${pad2(m + 1)}-${pad2(dayNum)}`;
+      const metric = dayMetricsMap.get(key) || {
+        rr: 0, wr: null, count: 0, wins: 0, losses: 0,
+      };
+      const isNoTrade =
+        !outside &&
+        metric.count === 0 &&
+        isMonthRevealedForNoTrade(y, m, todayKey) &&
+        (noTradeDays[`${y}-${MONTHS_EN[m]}`] || []).includes(String(dayNum));
+
+      return {
+        key,
+        day: dayNum,
+        ...metric,
+        isNoTrade,
+        isOutsideMonth: outside,
+      };
+    };
 
     let currentWeek: Cell[] = [];
     let firstWeekdayAdded = false;
@@ -304,20 +334,20 @@ export default function HomePage() {
       if (dow === 0 || dow === 6) continue;
 
       if (!firstWeekdayAdded) {
-        for (let i = 0; i < dow - 1; i++) {
-          currentWeek.push({
-            key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0, isNoTrade: false,
-          });
+        const leadingDays: Cell[] = [];
+        let backOffset = 1;
+        while (leadingDays.length < dow - 1) {
+          const prevDt = new Date(Date.UTC(viewYear, viewMonth, 1 - backOffset));
+          backOffset++;
+          const prevDow = prevDt.getUTCDay();
+          if (prevDow === 0 || prevDow === 6) continue;
+          leadingDays.unshift(buildCell(1 - (backOffset - 1), true));
         }
+        currentWeek.push(...leadingDays);
         firstWeekdayAdded = true;
       }
 
-      const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
-      const m = dayMetricsMap.get(key) || {
-        rr: 0, wr: null, count: 0, wins: 0, losses: 0,
-      };
-      const isNoTrade = m.count === 0 && activeNoTradeDaysSet.has(d);
-      currentWeek.push({ key, day: d, ...m, isNoTrade });
+      currentWeek.push(buildCell(d, false));
 
       if (currentWeek.length === 5) {
         const weekRr = currentWeek.reduce((s, c) => s + (c.count > 0 ? c.rr : 0), 0);
@@ -329,10 +359,14 @@ export default function HomePage() {
     }
 
     if (currentWeek.length > 0) {
+      let forwardOffset = 1;
       while (currentWeek.length < 5) {
-        currentWeek.push({
-          key: null, day: null, rr: 0, wr: null, count: 0, wins: 0, losses: 0, isNoTrade: false,
-        });
+        const nextDt = new Date(Date.UTC(viewYear, viewMonth, daysInMonth + forwardOffset));
+        const nextDow = nextDt.getUTCDay();
+        if (nextDow !== 0 && nextDow !== 6) {
+          currentWeek.push(buildCell(daysInMonth + forwardOffset, true));
+        }
+        forwardOffset++;
       }
       const weekRr = currentWeek.reduce((s, c) => s + (c.count > 0 ? c.rr : 0), 0);
       const weekWins = currentWeek.reduce((s, c) => s + c.wins, 0);
@@ -341,7 +375,7 @@ export default function HomePage() {
     }
 
     return weeks;
-  }, [viewYear, viewMonth, dayMetricsMap, activeNoTradeDaysSet]);
+  }, [viewYear, viewMonth, dayMetricsMap, noTradeDays, todayKey]);
 
   const monthSummary = useMemo(() => {
     const prefix = `${viewYear}-${pad2(viewMonth + 1)}-`;
@@ -393,7 +427,7 @@ export default function HomePage() {
                   NQ Dashboard
                 </h1>
                 <p className="truncate text-[11px] text-slate-400">
-                  Sesja • Journal • Payouts • AI
+                  Sesja • Trades • Payouts 2027 • AI
                 </p>
               </div>
             </div>
@@ -594,23 +628,27 @@ export default function HomePage() {
                             />
                           );
                         }
-                        const isOut = cell.key > todayKey || cell.key < MIN_DATE_KEY;
-                        const isSel = cell.key === selectedDate;
-                        const bgClass =
-                          cell.count > 0
-                            ? cell.rr > 0
-                              ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
-                              : cell.rr < 0
-                              ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
-                              : "border-white/15 bg-white/5 text-slate-200"
-                            : cell.isNoTrade
-                            ? "border-amber-400/70 bg-amber-400/15 text-amber-100"
-                            : "border-white/5 bg-[#070b12]/70 text-slate-200";
+                        const isOut =
+                          cell.isOutsideMonth ||
+                          cell.key > todayKey ||
+                          cell.key < MIN_DATE_KEY;
+                        const isSel = !cell.isOutsideMonth && cell.key === selectedDate;
+                        const bgClass = cell.isOutsideMonth
+                          ? "border-white/5 bg-[#070b12]/35 text-slate-500"
+                          : cell.count > 0
+                          ? cell.rr > 0
+                            ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-100"
+                            : cell.rr < 0
+                            ? "border-rose-500/35 bg-rose-500/15 text-rose-100"
+                            : "border-white/15 bg-white/5 text-slate-200"
+                          : cell.isNoTrade
+                          ? "border-amber-400/70 bg-amber-400/15 text-amber-100"
+                          : "border-white/5 bg-[#070b12]/70 text-slate-200";
 
                         return (
                           <button
                             type="button"
-                            key={cell.key}
+                            key={`${cell.key}-${idx}`}
                             disabled={isOut}
                             onClick={() => {
                               setCalendarOpen(false);
@@ -620,13 +658,13 @@ export default function HomePage() {
                               "flex h-12 min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 text-center transition hover:border-white/30 sm:h-14 sm:px-1 " +
                               bgClass +
                               (isSel ? " ring-2 ring-emerald-400" : "") +
-                              (isOut ? " cursor-not-allowed opacity-30" : "")
+                              (isOut ? " cursor-not-allowed opacity-35" : "")
                             }
                           >
                             <span className="text-[11px] font-bold sm:text-xs">
                               {cell.day}
                             </span>
-                            {cell.count > 0 ? (
+                            {!cell.isOutsideMonth && cell.count > 0 ? (
                               <>
                                 <span
                                   className={`text-[9px] font-semibold leading-tight sm:text-[10px] ${
@@ -644,7 +682,7 @@ export default function HomePage() {
                                     : "BE"}
                                 </span>
                               </>
-                            ) : cell.isNoTrade ? (
+                            ) : !cell.isOutsideMonth && cell.isNoTrade ? (
                               <span className="text-[9px] font-semibold text-amber-300">
                                 NO-TRADE
                               </span>
@@ -800,6 +838,10 @@ export default function HomePage() {
                     </p>
                   )}
                 </section>
+
+                <div className="text-right text-[11px] text-slate-500">
+                  Wypłaty 2027: {payoutsCount2027}
+                </div>
               </div>
             )}
           </div>
